@@ -12,7 +12,10 @@ struct Clip: Codable, Identifiable {
 }
 
 enum Preferences {
-  static let defaults = UserDefaults.standard
+  static let isTestProfile = CommandLine.arguments.contains("--test-profile")
+  static let domainName = (Bundle.main.bundleIdentifier ?? "local.clipshelf.mac")
+    + (isTestProfile ? ".test" : "")
+  static let defaults = isTestProfile ? UserDefaults(suiteName: domainName)! : UserDefaults.standard
   static var limit: Int { min(1000, max(8, defaults.object(forKey: "limit") as? Int ?? 200)) }
   static var excluded: Set<String> {
     let value =
@@ -37,7 +40,7 @@ final class History {
   var changed: (() -> Void)?
   var failed: ((String) -> Void)?
   private var count: Int
-  private let board: NSPasteboard
+  let board: NSPasteboard
   private var timer: Timer?
   private let thumbnails = NSCache<NSUUID, NSImage>()
 

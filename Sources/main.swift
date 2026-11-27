@@ -8,10 +8,8 @@ final class App: NSObject, NSApplicationDelegate {
   var lastStatus = "Готово"
   func applicationDidFinishLaunching(_ notification: Notification) {
     let fm = FileManager.default
-    let qa = CommandLine.arguments.contains("--test-profile")
     let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    let root = base.appendingPathComponent(
-      qa ? "local.clipshelf.mac.test" : "local.clipshelf.mac", isDirectory: true)
+    let root = base.appendingPathComponent(Preferences.domainName, isDirectory: true)
     do {
       history = try History(root: root)
       transfer = try Transfer(history: history)

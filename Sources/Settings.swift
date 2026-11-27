@@ -10,6 +10,15 @@ final class Shortcut {
     UInt32(Preferences.defaults.object(forKey: "keyCode") as? Int ?? Int(kVK_ANSI_V))
   }
   var mods: UInt32 { UInt32(Preferences.defaults.object(forKey: "keyMods") as? Int ?? optionKey) }
+  init() {
+    // Older versions could save the system paste shortcut while recording lost focus.
+    if Self.isPaste(code, mods) {
+      for key in ["keyCode", "keyMods", "keyName"] { Preferences.defaults.removeObject(forKey: key) }
+    }
+  }
+  static func isPaste(_ key: UInt32, _ modifiers: UInt32) -> Bool {
+    key == UInt32(kVK_ANSI_V) && modifiers == UInt32(cmdKey)
+  }
   func install() -> Bool {
     var type = EventTypeSpec(
       eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -35,6 +44,7 @@ final class Shortcut {
       == noErr
   }
   func change(_ k: UInt32, _ m: UInt32) -> Bool {
+    guard !Self.isPaste(k, m) else { return false }
     if let ref { UnregisterEventHotKey(ref) }
     ref = nil
     guard register(k, m) else {
@@ -53,13 +63,31 @@ final class Shortcut {
 }
 final class Recorder: NSButton {
   var recorded: ((NSEvent) -> Void)?
-  var recording = false
+  private var idleTitle: String?
+  var recording: Bool { idleTitle != nil }
+  private var capturing: Bool { recording && window?.firstResponder === self }
+
+  func beginRecording() {
+    guard !recording, window?.makeFirstResponder(self) == true else { return }
+    idleTitle = title
+    title = "Нажмите сочетание…"
+  }
+  func endRecording() {
+    guard let idleTitle else { return }
+    title = idleTitle
+    self.idleTitle = nil
+  }
+  override func resignFirstResponder() -> Bool {
+    let resigned = super.resignFirstResponder()
+    if resigned { endRecording() }
+    return resigned
+  }
   override var acceptsFirstResponder: Bool { true }
   override func keyDown(with event: NSEvent) {
-    if recording { recorded?(event) } else { super.keyDown(with: event) }
+    if capturing { recorded?(event) } else { super.keyDown(with: event) }
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if recording {
+    if capturing {
       recorded?(event)
       return true
     }
@@ -67,7 +95,7 @@ final class Recorder: NSButton {
   }
 }
 
-final class Settings: NSObject {
+final class Settings: NSObject, NSWindowDelegate {
   let window = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 470, height: 475), styleMask: [.titled, .closable],
     backing: .buffered, defer: false)
@@ -80,6 +108,7 @@ final class Settings: NSObject {
     self.hotkey = hotkey
     self.history = history
     super.init()
+    window.delegate = self
     window.title = "Настройки Clipsa"
     window.isReleasedWhenClosed = false
     window.center()
@@ -110,6 +139,8 @@ final class Settings: NSObject {
     ignoredTypes.frame = NSRect(x: 22, y: 179, width: 425, height: 30)
     content.addSubview(ignoredTypes)
     login.frame = NSRect(x: 22, y: 141, width: 395, height: 26)
+    login.isEnabled = !Preferences.isTestProfile
+    if Preferences.isTestProfile { login.toolTip = "Автозапуск настраивается в обычном профиле." }
     login.target = self
     login.action = #selector(toggleLogin)
     content.addSubview(login)
@@ -124,7 +155,7 @@ final class Settings: NSObject {
     content.addSubview(save)
   }
   func show() {
-    recorder.recording = false
+    recorder.endRecording()
     recorder.title = hotkey.label
     ignoredTypes.stringValue = Preferences.defaults.string(forKey: "ignoredTypes") ?? ""
     limit.integerValue = Preferences.limit
@@ -135,14 +166,13 @@ final class Settings: NSObject {
     window.makeKeyAndOrderFront(nil)
   }
   @objc private func record() {
-    recorder.recording = true
-    recorder.title = "Нажмите сочетание…"
-    window.makeFirstResponder(recorder)
+    recorder.beginRecording()
   }
+  func windowDidResignKey(_ notification: Notification) { recorder.endRecording() }
+  func windowWillClose(_ notification: Notification) { recorder.endRecording() }
   private func recorded(_ e: NSEvent) {
     if e.keyCode == 53 {
-      recorder.recording = false
-      recorder.title = hotkey.label
+      recorder.endRecording()
       return
     }
     let f = e.modifierFlags
@@ -155,6 +185,10 @@ final class Settings: NSObject {
       (NSEvent.ModifierFlags.option, optionKey), (.control, controlKey), (.shift, shiftKey),
       (.command, cmdKey),
     ] where f.contains(key) { m |= UInt32(mask) }
+    if Shortcut.isPaste(UInt32(e.keyCode), m) {
+      note.stringValue = "⌘V используется для вставки. Выберите другое сочетание."
+      return
+    }
     if hotkey.change(UInt32(e.keyCode), m) {
       Preferences.defaults.set(
         e.charactersIgnoringModifiers?.uppercased() ?? "#\(e.keyCode)", forKey: "keyName")
@@ -162,7 +196,7 @@ final class Settings: NSObject {
     } else {
       note.stringValue = "macOS не зарегистрировала сочетание. Выберите другое."
     }
-    recorder.recording = false
+    recorder.endRecording()
     recorder.title = hotkey.label
   }
   @objc private func screenshotSettings() {
@@ -189,6 +223,7 @@ final class Settings: NSObject {
     }
   }
   @objc private func toggleLogin() {
+    guard !Preferences.isTestProfile else { return }
     do {
       if login.state == .on {
         try SMAppService.mainApp.register()

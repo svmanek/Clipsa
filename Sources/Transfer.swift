@@ -55,7 +55,7 @@ enum SendMode: String { case sequence, batch }
 
 final class Transfer {
   private let history: History
-  private let board = NSPasteboard.general
+  private var board: NSPasteboard { history.board }
   private let files = FileManager.default
   private let exports: URL
   private let signature: Int64 = 0x4353_4845_4C46
@@ -64,6 +64,7 @@ final class Transfer {
   private var run: UUID?
   private var timer: Timer?
   private var sent = 0
+  private var heldModifiers: NSEvent.ModifierFlags = []
   var status: (String) -> Void = { _ in }
   init(history: History) throws {
     self.history = history
@@ -125,9 +126,23 @@ final class Transfer {
     if let localMonitor { NSEvent.removeMonitor(localMonitor) }
     localMonitor = nil
   }
+  static func interruptsPaste(_ event: NSEvent, heldModifiers: inout NSEvent.ModifierFlags) -> Bool {
+    switch event.type {
+    case .flagsChanged:
+      let current = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      defer { heldModifiers = current }
+      return !current.subtracting(heldModifiers).isEmpty
+    case .scrollWheel:
+      guard event.momentumPhase.isEmpty else { return false }
+      // A mouse wheel has no gesture phases. A trackpad gesture can end after paste starts.
+      return event.phase.isEmpty || !event.phase.intersection([.began, .changed]).isEmpty
+    default:
+      return true
+    }
+  }
   private func observe(_ e: NSEvent) {
     guard e.cgEvent?.getIntegerValueField(.eventSourceUserData) != signature else { return }
-    cancel("Ввод пользователя")
+    if Self.interruptsPaste(e, heldModifiers: &heldModifiers) { cancel("Ввод пользователя") }
   }
   func start(_ entries: [Clip], target: FocusTarget, mode: SendMode) {
     cancel()
@@ -153,6 +168,7 @@ final class Transfer {
     var earliest = Date().addingTimeInterval(0.18)
     let deadline = Date().addingTimeInterval(1.0)
     var started = false
+    heldModifiers = NSEvent.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let mask: NSEvent.EventTypeMask = [
       .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .leftMouseDragged,
       .flagsChanged,
