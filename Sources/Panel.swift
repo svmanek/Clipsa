@@ -28,7 +28,19 @@ final class Flipped: NSView {
   override var acceptsFirstResponder: Bool { true }
 }
 
+private extension Clip.Kind {
+  var title: String { self == .text ? "Текст" : "Изображение" }
+  var badgeTint: NSColor { self == .text ? .systemIndigo : .systemTeal }
+}
+
 final class Card: NSView, NSDraggingSource {
+  private static let badgeSymbols: [Clip.Kind: NSImage] = {
+    let style = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+      .applying(NSImage.SymbolConfiguration(paletteColors: [.labelColor]))
+    return [.text: "textformat", .image: "photo"].compactMapValues {
+      NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(style)
+    }
+  }()
   let clip: Clip
   let art: NSImage?
   let icon: NSImage?
@@ -43,7 +55,10 @@ final class Card: NSView, NSDraggingSource {
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    setAccessibilityLabel(clip.kind == .image ? "Изображение" : clip.text)
+    toolTip = clip.kind.title
+    setAccessibilityLabel(
+      clip.kind == .text ? [clip.kind.title, clip.text].compactMap { $0 }.joined(separator: ". ")
+        : clip.kind.title)
   }
   required init?(coder: NSCoder) { fatalError() }
   // The thumbnail dimensions are in source pixels. Keep a small crop at or below
@@ -64,19 +79,54 @@ final class Card: NSView, NSDraggingSource {
     (rank == nil ? NSColor(white: dark ? 0.28 : 0.88, alpha: 1) : NSColor.systemBlue).setStroke()
     path.lineWidth = 2
     path.stroke()
-    icon?.draw(
-      in: NSRect(x: 7, y: 5, width: 16, height: 16), from: .zero, operation: .sourceOver,
-      fraction: 1, respectFlipped: true, hints: nil)
+    let badge = NSRect(x: 6, y: 4, width: 23, height: 18)
+    clip.kind.badgeTint.withAlphaComponent(dark ? 0.27 : 0.15).setFill()
+    NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+    if let symbol = Self.badgeSymbols[clip.kind] {
+      let size = symbol.size
+      let dest = NSRect(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2,
+                        width: size.width, height: size.height)
+      symbol.draw(in: dest, from: .zero, operation: .sourceOver, fraction: 1,
+                  respectFlipped: true, hints: nil)
+    }
     let age = max(0, Int(Date().timeIntervalSince(clip.date)))
     let time =
       age < 60
       ? "Сейчас"
       : age < 3600 ? "\(age/60) мин" : age < 86400 ? "\(age/3600) ч" : "\(age/86400) д"
+    var timeEnd = bounds.width - 7
+    if let rank {
+      let s = "\(rank)" as NSString
+      let a: [NSAttributedString.Key: Any] = [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
+        .foregroundColor: NSColor.white,
+      ]
+      let w = max(20, s.size(withAttributes: a).width + 10)
+      let r = NSRect(x: bounds.width - w - 5, y: 4, width: w, height: 19)
+      timeEnd = r.minX - 3
+      NSColor.systemBlue.setFill()
+      NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
+      s.draw(
+        at: NSPoint(x: r.midX - s.size(withAttributes: a).width / 2, y: r.minY + 2),
+        withAttributes: a)
+    }
+    let timeStyle = NSMutableParagraphStyle()
+    timeStyle.lineBreakMode = .byTruncatingTail
     let attrs: [NSAttributedString.Key: Any] = [
+      .paragraphStyle: timeStyle,
       .font: NSFont.systemFont(ofSize: 10, weight: .medium),
       .foregroundColor: NSColor.secondaryLabelColor,
     ]
-    (time as NSString).draw(at: NSPoint(x: 27, y: 7), withAttributes: attrs)
+    var timeStart: CGFloat = 33
+    if let icon, (time as NSString).size(withAttributes: attrs).width <= timeEnd - 50 {
+      icon.draw(
+        in: NSRect(x: 33, y: 6, width: 14, height: 14), from: .zero, operation: .sourceOver,
+        fraction: 1, respectFlipped: true, hints: nil)
+      timeStart = 50
+    }
+    (time as NSString).draw(
+      in: NSRect(x: timeStart, y: 7, width: max(0, timeEnd - timeStart), height: 14),
+      withAttributes: attrs)
     if let image = art {
       let area = NSRect(x: 8, y: 24, width: bounds.width - 16, height: bounds.height - 32)
       let size = imageSize(image, in: area, scale: window?.backingScaleFactor ?? 1)
@@ -93,20 +143,6 @@ final class Card: NSView, NSDraggingSource {
         with: NSRect(x: 8, y: 26, width: bounds.width - 16, height: bounds.height - 32),
         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
         attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
-    }
-    if let rank {
-      let s = "\(rank)" as NSString
-      let a: [NSAttributedString.Key: Any] = [
-        .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold),
-        .foregroundColor: NSColor.white,
-      ]
-      let w = max(20, s.size(withAttributes: a).width + 10)
-      let r = NSRect(x: bounds.width - w - 5, y: 4, width: w, height: 19)
-      NSColor.systemBlue.setFill()
-      NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
-      s.draw(
-        at: NSPoint(x: r.midX - s.size(withAttributes: a).width / 2, y: r.minY + 2),
-        withAttributes: a)
     }
   }
   override func mouseDown(with event: NSEvent) {
