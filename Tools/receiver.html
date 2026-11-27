@@ -1,0 +1,16 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><title>ClipShelf · проверка приёма</title>
+<style>body{font:16px system-ui;margin:32px;max-width:800px}textarea{box-sizing:border-box;width:100%;height:100px}ol{padding-left:25px}li{padding:5px}img{width:55px;vertical-align:middle;margin-right:12px}</style>
+<h1>Проверка вложений</h1><p>Вставьте изображения в поле или перетащите на него файлы. Страница обрабатывает вложения локально.</p>
+<textarea id="field" aria-label="Поле проверки"></textarea><p id="status">Принято 0</p><ol id="results"></ol><button id="clear">Очистить</button>
+<script>
+const field=document.querySelector('#field'),results=document.querySelector('#results'),statusLine=document.querySelector('#status');
+let chain=Promise.resolve();
+function accept(e,files){e.preventDefault();for(const f of files){chain=chain.then(async()=>{
+ const row=document.createElement('li'),img=new Image(),url=URL.createObjectURL(f);
+ img.src=url;try{await img.decode();const b=await f.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b)),x=>x.toString(16).padStart(2,'0')).join('');
+ row.append(img,document.createTextNode(f.name+' · '+img.naturalWidth+'×'+img.naturalHeight+' · '+hash));results.append(row);statusLine.textContent='Принято '+results.children.length;}finally{URL.revokeObjectURL(url);}
+ }).catch(err=>{statusLine.textContent=String(err)})}}
+field.onpaste=e=>{if(e.clipboardData.files.length)accept(e,[...e.clipboardData.files])};
+field.ondragover=e=>e.preventDefault();field.ondrop=e=>accept(e,[...e.dataTransfer.files]);
+document.querySelector('#clear').onclick=()=>{results.replaceChildren();statusLine.textContent='Принято 0'};
+</script></html>
