@@ -95,15 +95,40 @@ final class Recorder: NSButton {
   }
 }
 
-final class Settings: NSObject, NSWindowDelegate {
+enum SettingsSection: Int, CaseIterable {
+  case general, edge, shortcuts, exclusions
+
+  var title: String {
+    switch self {
+    case .general: return "Основные"
+    case .edge: return "Горячий край"
+    case .shortcuts: return "Сочетания клавиш"
+    case .exclusions: return "Исключения"
+    }
+  }
+  var symbol: String {
+    switch self {
+    case .general: return "gearshape"
+    case .edge: return "sidebar.right"
+    case .shortcuts: return "keyboard"
+    case .exclusions: return "eye.slash"
+    }
+  }
+}
+
+final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
   let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 470, height: 475), styleMask: [.titled, .closable],
+    contentRect: NSRect(x: 0, y: 0, width: 664, height: 326), styleMask: [.titled, .closable],
     backing: .buffered, defer: false)
   let hotkey: Shortcut, history: History
-  let recorder = Recorder(), limit = NSTextField(), excluded = NSTextField(),
-    ignoredTypes = NSTextField(),
-    login = NSButton(checkboxWithTitle: "Запускать при входе в macOS", target: nil, action: nil)
+  let recorder = Recorder(), limit = NSTextField(), excluded = NSTextField(), ignoredTypes = NSTextField()
+  let login = NSButton(checkboxWithTitle: "Запускать при входе в macOS", target: nil, action: nil)
   let note = NSTextField(wrappingLabelWithString: "")
+  let edgeSwitch = NSSwitch(), edgeDelay = NSPopUpButton()
+  var edgeChanged: () -> Void = {}
+  private let sidebar = NSTableView(), page = NSView()
+  private var section: SettingsSection { SettingsSection(rawValue: sidebar.selectedRow) ?? .general }
+
   init(_ hotkey: Shortcut, _ history: History) {
     self.hotkey = hotkey
     self.history = history
@@ -113,57 +138,180 @@ final class Settings: NSObject, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.center()
     let content = window.contentView!
-    func label(_ s: String, _ y: CGFloat) {
-      let l = NSTextField(labelWithString: s)
-      l.frame = NSRect(x: 22, y: y, width: 420, height: 20)
-      content.addSubview(l)
-    }
-    label("Вызов истории", 435)
-    recorder.frame = NSRect(x: 20, y: 395, width: 180, height: 32)
+    let nav = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 192, height: 326))
+    nav.material = .sidebar
+    nav.blendingMode = .behindWindow
+    content.addSubview(nav)
+    let scroll = NSScrollView(frame: nav.bounds.insetBy(dx: 0, dy: 14))
+    scroll.drawsBackground = false
+    let column = NSTableColumn(identifier: .init("section"))
+    sidebar.frame = scroll.contentView.bounds
+    sidebar.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+    column.width = 160
+    sidebar.addTableColumn(column)
+    sidebar.headerView = nil
+    sidebar.style = .sourceList
+    sidebar.backgroundColor = .clear
+    sidebar.rowHeight = 34
+    sidebar.allowsEmptySelection = false
+    sidebar.dataSource = self
+    sidebar.delegate = self
+    sidebar.setAccessibilityLabel("Разделы настроек")
+    scroll.documentView = sidebar
+    sidebar.sizeLastColumnToFit()
+    nav.addSubview(scroll)
+    let divider = NSBox(frame: NSRect(x: 191, y: 0, width: 1, height: 326))
+    divider.boxType = .separator
+    content.addSubview(divider)
+    page.frame = NSRect(x: 192, y: 0, width: 472, height: 326)
+    content.addSubview(page)
+
     recorder.bezelStyle = .rounded
     recorder.target = self
     recorder.action = #selector(record)
-    content.addSubview(recorder)
+    recorder.setAccessibilityLabel("Сочетание для вызова истории")
     recorder.recorded = { [weak self] in self?.recorded($0) }
-    let shot = NSButton(
-      title: "Сочетание для снимка области…", target: self, action: #selector(screenshotSettings))
-    shot.frame = NSRect(x: 204, y: 395, width: 246, height: 32)
-    content.addSubview(shot)
-    label("Лимит истории (8–1000 записей)", 363)
-    limit.frame = NSRect(x: 22, y: 330, width: 110, height: 26)
-    content.addSubview(limit)
-    label("Исключённые приложения · bundle ID через пробел", 289)
-    excluded.frame = NSRect(x: 22, y: 249, width: 425, height: 34)
-    content.addSubview(excluded)
-    label("Дополнительные исключения · типы буфера через пробел", 219)
-    ignoredTypes.frame = NSRect(x: 22, y: 179, width: 425, height: 30)
-    content.addSubview(ignoredTypes)
-    login.frame = NSRect(x: 22, y: 141, width: 395, height: 26)
+    limit.setAccessibilityLabel("Лимит истории")
+    excluded.setAccessibilityLabel("Исключённые приложения")
+    ignoredTypes.setAccessibilityLabel("Дополнительные типы буфера")
     login.isEnabled = !Preferences.isTestProfile
     if Preferences.isTestProfile { login.toolTip = "Автозапуск настраивается в обычном профиле." }
     login.target = self
     login.action = #selector(toggleLogin)
-    content.addSubview(login)
-    note.frame = NSRect(x: 22, y: 77, width: 420, height: 55)
+    edgeSwitch.setAccessibilityLabel("Открывать панель у правого края")
+    edgeSwitch.target = self
+    edgeSwitch.action = #selector(setEdgeEnabled)
+    edgeDelay.setAccessibilityLabel("Задержка открытия")
+    for delay in HotEdge.delays {
+      edgeDelay.addItem(withTitle: delay.formatted(.number.locale(Locale(identifier: "ru_RU"))) + " с")
+    }
+    edgeDelay.target = self
+    edgeDelay.action = #selector(setEdgeDelay)
     note.textColor = .secondaryLabelColor
-    content.addSubview(note)
-    let clear = NSButton(title: "Очистить историю…", target: self, action: #selector(clearAll))
-    clear.frame = NSRect(x: 17, y: 27, width: 161, height: 32)
-    content.addSubview(clear)
-    let save = NSButton(title: "Сохранить", target: self, action: #selector(saveSettings))
-    save.frame = NSRect(x: 335, y: 27, width: 115, height: 32)
-    content.addSubview(save)
+    note.font = .systemFont(ofSize: 12)
+    loadValues()
+    sidebar.reloadData()
+    selectSection(.general)
   }
-  func show() {
+
+  func numberOfRows(in tableView: NSTableView) -> Int { SettingsSection.allCases.count }
+
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    guard let section = SettingsSection(rawValue: row) else { return nil }
+    let cell = NSTableCellView()
+    let icon = NSImageView(image: NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil)!)
+    icon.contentTintColor = .controlAccentColor
+    let title = NSTextField(labelWithString: section.title)
+    title.font = .systemFont(ofSize: 13, weight: .medium)
+    for view in [icon, title] as [NSView] {
+      view.translatesAutoresizingMaskIntoConstraints = false
+      cell.addSubview(view)
+    }
+    cell.imageView = icon
+    cell.textField = title
+    NSLayoutConstraint.activate([
+      icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 3),
+      icon.widthAnchor.constraint(equalToConstant: 18),
+      icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+      title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+      title.trailingAnchor.constraint(lessThanOrEqualTo: cell.trailingAnchor),
+      title.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+    ])
+    return cell
+  }
+
+  func selectSection(_ choice: SettingsSection) {
+    sidebar.selectRowIndexes(IndexSet(integer: choice.rawValue), byExtendingSelection: false)
+  }
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    recorder.endRecording()
+    window.makeFirstResponder(sidebar)
+    renderPage()
+  }
+
+  private func renderPage() {
+    page.subviews.forEach { $0.removeFromSuperview() }
+    note.stringValue = ""
+    func add(_ item: NSView, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat) {
+      item.frame = NSRect(x: x, y: y, width: width, height: height)
+      page.addSubview(item)
+    }
+    func label(_ text: String, _ y: CGFloat, secondary: Bool = false) {
+      let field = NSTextField(wrappingLabelWithString: text)
+      field.font = .systemFont(ofSize: secondary ? 12 : 13, weight: secondary ? .regular : .medium)
+      if secondary { field.textColor = .secondaryLabelColor }
+      add(field, 24, y, 418, secondary ? 35 : 21)
+    }
+    func button(_ title: String, _ action: Selector) -> NSButton {
+      NSButton(title: title, target: self, action: action)
+    }
+    let heading = NSTextField(labelWithString: section.title)
+    heading.font = .systemFont(ofSize: 23, weight: .semibold)
+    add(heading, 24, 268, 420, 32)
+    switch section {
+    case .general:
+      add(login, 23, 220, 402, 24)
+      label("Лимит истории", 175)
+      add(limit, 24, 142, 94, 24)
+      let units = NSTextField(labelWithString: "записей (8–1000)")
+      units.textColor = .secondaryLabelColor
+      add(units, 128, 143, 256, 21)
+      add(button("Очистить историю…", #selector(clearAll)), 19, 86, 158, 30)
+    case .edge:
+      label("Открывать панель у правого края", 221)
+      add(edgeSwitch, 399, 218, 42, 28)
+      label("Подведите указатель к правому краю экрана и задержите его там.", 179, secondary: true)
+      let line = NSBox()
+      line.boxType = .separator
+      add(line, 24, 154, 418, 1)
+      label("Задержка открытия", 107)
+      add(edgeDelay, 343, 102, 104, 30)
+    case .shortcuts:
+      label("Вызов истории", 222)
+      add(recorder, 224, 216, 221, 30)
+      label("Нажмите на сочетание, чтобы записать новое. Esc отменяет запись.", 171, secondary: true)
+      add(button("Сочетание для снимка области…", #selector(screenshotSettings)), 19, 108, 258, 32)
+    case .exclusions:
+      label("Исключённые приложения", 227)
+      add(excluded, 24, 192, 418, 26)
+      label("Укажите идентификаторы приложений через пробел.", 152, secondary: true)
+      label("Дополнительные типы буфера", 122)
+      add(ignoredTypes, 24, 87, 418, 26)
+      label("Скрытые и временные данные исключаются автоматически.", 46, secondary: true)
+    }
+    let hasSave = section == .general || section == .exclusions
+    add(note, 24, 8, hasSave ? 293 : 418, section == .exclusions ? 36 : 62)
+    if hasSave { add(button("Сохранить", #selector(saveSettings)), 326, 10, 120, 32) }
+    window.recalculateKeyViewLoop()
+  }
+
+  private func loadValues() {
     recorder.endRecording()
     recorder.title = hotkey.label
     ignoredTypes.stringValue = Preferences.defaults.string(forKey: "ignoredTypes") ?? ""
     limit.integerValue = Preferences.limit
     excluded.stringValue = Preferences.excluded.sorted().joined(separator: " ")
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-    note.stringValue = "Скрытые и временные данные буфера автоматически исключаются."
+    edgeSwitch.state = HotEdge.enabled ? .on : .off
+    edgeDelay.selectItem(at: HotEdge.delays.firstIndex(of: HotEdge.delay)!)
+    edgeDelay.isEnabled = HotEdge.enabled
+  }
+  func show() {
+    if !window.isVisible { loadValues(); note.stringValue = "" }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
+  }
+  @objc private func setEdgeEnabled() {
+    let enabled = edgeSwitch.state == .on
+    Preferences.defaults.set(enabled, forKey: "hotEdgeEnabled")
+    edgeDelay.isEnabled = enabled
+    edgeChanged()
+  }
+  @objc private func setEdgeDelay() {
+    let index = edgeDelay.indexOfSelectedItem
+    guard HotEdge.delays.indices.contains(index) else { return }
+    Preferences.defaults.set(HotEdge.delays[index], forKey: "hotEdgeDelay")
+    edgeChanged()
   }
   @objc private func record() {
     recorder.beginRecording()
@@ -205,11 +353,12 @@ final class Settings: NSObject, NSWindowDelegate {
     note.stringValue = "Сочетания клавиш → Снимки экрана → Скопировать выбранную область в буфер."
   }
   @objc private func saveSettings() {
-    guard (8...1000).contains(limit.integerValue) else {
+    guard let maxItems = Int(limit.stringValue), (8...1000).contains(maxItems) else {
+      selectSection(.general)
       note.stringValue = "Введите число от 8 до 1000."
       return
     }
-    Preferences.defaults.set(limit.integerValue, forKey: "limit")
+    Preferences.defaults.set(maxItems, forKey: "limit")
     Preferences.defaults.set(ignoredTypes.stringValue, forKey: "ignoredTypes")
     Preferences.defaults.set(excluded.stringValue, forKey: "excluded")
     do {

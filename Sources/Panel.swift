@@ -287,7 +287,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     window.handle = { [weak self] in self?.key($0) ?? false }
     window.secondaryClick = { [weak self] in self?.performPaste() }
   }
-  func show(target: FocusTarget?) {
+  func show(target: FocusTarget?, on requestedScreen: NSScreen? = nil) {
     guard window.attachedSheet == nil else { return }
     if window.isVisible {
       dismiss()
@@ -297,9 +297,9 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     search.stringValue = ""
     notice.stringValue = ""
     pendingEnter = false
-    let screen =
-      NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen
-      .main!
+    guard let screen = requestedScreen ?? NSScreen.screens.first(where: {
+      NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
+    }) ?? NSScreen.main else { return }
     let area = screen.frame
     let top = screen.visibleFrame.maxY
     window.setFrame(
@@ -476,6 +476,10 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         return true
       }
       return false
+    }
+    if e.keyCode == 43, e.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+      openSettings()
+      return true
     }
     if e.modifierFlags.contains(.command), e.keyCode == 3 {
       window.makeFirstResponder(search)

@@ -54,6 +54,7 @@ func checkRecorder() {
   precondition(!shortcut.change(UInt32(kVK_ANSI_V), UInt32(cmdKey)))
   let settings = Settings(shortcut, history)
   precondition(!settings.login.isEnabled)
+  settings.selectSection(.shortcuts)
   let recorder = settings.recorder
   recorder.title = shortcut.label
   recorder.performClick(nil)
@@ -65,12 +66,80 @@ func checkRecorder() {
   _ = recorder.performKeyEquivalent(with: key(9, [.option, .shift]))
   precondition(captured)
   captured = false
+  settings.selectSection(.exclusions)
   precondition(settings.window.makeFirstResponder(settings.excluded))
   _ = settings.window.performKeyEquivalent(with: key(9, .command))
   precondition(!captured && !recorder.recording && recorder.title == shortcut.label)
+  settings.selectSection(.shortcuts)
   recorder.performClick(nil)
   settings.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: settings.window))
   precondition(!recorder.recording && recorder.title == shortcut.label)
+}
+
+func checkHotEdge() {
+  let settings = Settings(Shortcut(), history)
+  // Four distinct sections expose the existing preferences and the new controls.
+  let sidebar = settings.window.contentView!.subviews.compactMap { $0 as? NSVisualEffectView }.first!
+  let table = (sidebar.subviews.first as! NSScrollView).documentView as! NSTableView
+  precondition(table.numberOfRows == 4 && settings.limit.window === settings.window)
+  settings.selectSection(.exclusions)
+  precondition(settings.excluded.window === settings.window && settings.recorder.window == nil)
+  settings.selectSection(.edge)
+  precondition(settings.edgeSwitch.window === settings.window && !HotEdge.enabled && HotEdge.delay == 0.2)
+  var changes = 0
+  settings.edgeChanged = { changes += 1 }
+  settings.edgeSwitch.performClick(nil)
+  precondition(HotEdge.enabled && settings.edgeDelay.isEnabled && changes == 1)
+  settings.edgeDelay.selectItem(at: 3)
+  _ = settings.edgeDelay.sendAction(settings.edgeDelay.action, to: settings.edgeDelay.target)
+  precondition(HotEdge.delay == 0.5 && changes == 2)
+  settings.edgeSwitch.performClick(nil)
+  precondition(!HotEdge.enabled && !settings.edgeDelay.isEnabled && changes == 3)
+
+  let screen = NSScreen.main!
+  let edgePoint = NSPoint(x: screen.frame.maxX - 1, y: screen.visibleFrame.midY)
+  let middle = NSPoint(x: screen.frame.midX, y: edgePoint.y)
+  var point = middle
+  var opens = 0
+  let edge = HotEdge(pointer: { point }) { actual in
+    precondition(actual == screen)
+    opens += 1
+  }
+  func move(_ to: NSPoint, moving: Bool = true) { point = to; edge.track(moving: moving) }
+  func dwell(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+  edge.configure(enabled: true, delay: 0.1)
+  move(edgePoint)
+  move(middle)
+  dwell(0.14)
+  precondition(opens == 0)
+  move(edgePoint)
+  dwell(0.04)
+  precondition(opens == 0)
+  dwell(0.11)
+  precondition(opens == 1)
+  move(edgePoint)
+  dwell(0.14)
+  precondition(opens == 1)
+  move(middle)
+  move(edgePoint, moving: false)
+  move(edgePoint)
+  dwell(0.14)
+  precondition(opens == 1)
+  move(middle)
+  move(edgePoint)
+  dwell(0.14)
+  precondition(opens == 2)
+  move(middle)
+  move(edgePoint)
+  edge.configure(enabled: false, delay: 0.2)
+  dwell(0.14)
+  precondition(opens == 2)
+  // A secondary display may have a negative origin and different menu-bar placement.
+  let second = NSRect(x: -1600, y: -200, width: 1600, height: 1000)
+  precondition(HotEdge.contains(NSPoint(x: -1, y: 50), frame: second, visible: second))
+  precondition(!HotEdge.contains(NSPoint(x: 1, y: 50), frame: second, visible: second))
+  precondition(!HotEdge.contains(NSPoint(x: -1, y: 799), frame: second, visible: second))
+  print("OK: settings sidebar and persistence, edge dwell, leave, repeat, drag, disable and display coordinates.")
 }
 
 func checkDrag() throws {
@@ -132,6 +201,7 @@ if CommandLine.arguments.contains("--seed") {
   for n in 1...16 { copy("test-\(n)") }
   precondition(history.items.count == 8 && history.items.first?.text == "test-9")
   checkRecorder()
+  checkHotEdge()
   precondition(Shortcut().mods == UInt32(optionKey) && defaults.object(forKey: "keyMods") == nil)
   checkInputFilter()
   try checkDrag()

@@ -14,5 +14,5 @@ bundle="local.clipsa.check.$(uuidgen)"
 /usr/bin/plutil -create xml1 "$app/Info.plist"
 /usr/bin/plutil -insert CFBundleIdentifier -string "$bundle" "$app/Info.plist"
 /usr/bin/plutil -insert CFBundleExecutable -string checks "$app/Info.plist"
-xcrun swiftc -swift-version 5 Sources/{History,Transfer,Settings,Panel,ClearHistory}.swift Tools/RegressionChecks/main.swift -o "$app/MacOS/checks"
+xcrun swiftc -swift-version 5 Sources/{History,Transfer,Settings,Panel,ClearHistory,HotEdge}.swift Tools/RegressionChecks/main.swift -o "$app/MacOS/checks"
 for mode in --seed --test-profile --verify; do "$app/MacOS/checks" "$d" "$mode"; done

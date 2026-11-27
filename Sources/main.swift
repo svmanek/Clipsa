@@ -5,6 +5,13 @@ final class App: NSObject, NSApplicationDelegate {
   var history: History!, transfer: Transfer!, shelf: Shelf!, settings: Settings!,
     statusItem: NSStatusItem!
   let shortcut = Shortcut()
+  lazy var hotEdge = HotEdge { [weak self] screen in
+    guard let self, !self.shelf.window.isVisible, !self.transfer.isRunning,
+      !self.settings.window.isKeyWindow, NSApp.modalWindow == nil,
+      self.statusItem.menu == nil
+    else { return }
+    self.shelf.show(target: FocusTarget(), on: screen)
+  }
   var lastStatus = "Готово"
   func applicationDidFinishLaunching(_ notification: Notification) {
     let fm = FileManager.default
@@ -35,6 +42,10 @@ final class App: NSObject, NSApplicationDelegate {
     statusItem.button?.action = #selector(statusClick)
     statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
     statusItem.button?.toolTip = "Clipsa"
+    settings.edgeChanged = { [weak self] in
+      self?.hotEdge.configure(enabled: HotEdge.enabled, delay: HotEdge.delay)
+    }
+    settings.edgeChanged()
     shortcut.action = { [weak self] in self?.toggle() }
     if !shortcut.install() { report("Сочетание занято. Выберите другое в настройках.") }
     let menu = NSMenu()

@@ -62,6 +62,7 @@ final class Transfer {
   private var monitor: Any?
   private var localMonitor: Any?
   private var run: UUID?
+  var isRunning: Bool { run != nil }
   private var timer: Timer?
   private var sent = 0
   private var heldModifiers: NSEvent.ModifierFlags = []
