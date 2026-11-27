@@ -33,16 +33,11 @@ final class Card: NSView, NSDraggingSource {
   required init?(coder: NSCoder) { fatalError() }
   // The thumbnail dimensions are in source pixels. Keep a small crop at or below
   // its native display size even on Retina screens.
-  static func imageSize(_ image: NSImage, width: CGFloat, scale: CGFloat) -> NSSize {
+  private func imageSize(_ image: NSImage, in area: NSRect, scale: CGFloat) -> NSSize {
     let natural = image.size
     guard natural.width > 0, natural.height > 0 else { return .zero }
-    let fit = min(1 / max(1, scale), (width - 16) / natural.width, 88 / natural.height)
+    let fit = min(1 / max(1, scale), area.width / natural.width, area.height / natural.height)
     return NSSize(width: natural.width * fit, height: natural.height * fit)
-  }
-
-  func height(for width: CGFloat, scale: CGFloat) -> CGFloat {
-    guard let art else { return 68 }
-    return 32 + max(16, ceil(Self.imageSize(art, width: width, scale: scale).height))
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -68,10 +63,10 @@ final class Card: NSView, NSDraggingSource {
     ]
     (time as NSString).draw(at: NSPoint(x: 27, y: 7), withAttributes: attrs)
     if let image = art {
-      let size = Self.imageSize(image, width: bounds.width, scale: window?.backingScaleFactor ?? 1)
+      let area = NSRect(x: 8, y: 24, width: bounds.width - 16, height: bounds.height - 32)
+      let size = imageSize(image, in: area, scale: window?.backingScaleFactor ?? 1)
       let r = NSRect(
-        x: bounds.midX - size.width / 2,
-        y: 24 + (bounds.height - 32 - size.height) / 2,
+        x: area.midX - size.width / 2, y: area.midY - size.height / 2,
         width: size.width, height: size.height)
       NSGraphicsContext.saveGraphicsState()
       NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).addClip()
@@ -315,10 +310,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     cards.removeAll(keepingCapacity: true)
     let inset: CGFloat = 9
     let gap: CGFloat = 6
-    let width = floor((scroll.contentSize.width - 2 * inset - gap) / 2)
-    let scale = window.screen?.backingScaleFactor ?? 1
-    var y: CGFloat = 10
-    var rowHeight: CGFloat = 0
+    let side = floor((scroll.contentSize.width - 2 * inset - gap) / 2)
+    let verticalInset: CGFloat = 10
     for (index, clip) in visible.enumerated() {
       if icons[clip.source] == nil,
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clip.source)
@@ -328,21 +321,18 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       let card = Card(
         clip, thumbnail: clip.kind == .image ? history.thumbnail(clip) : nil,
         icon: icons[clip.source], shelf: self)
-      let column = index % 2
-      if column == 0 && index > 0 {
-        y += rowHeight + gap
-        rowHeight = 0
-      }
-      let height = card.height(for: width, scale: scale)
       card.frame = NSRect(
-        x: inset + CGFloat(column) * (width + gap), y: y, width: width, height: height)
-      rowHeight = max(rowHeight, height)
+        x: inset + CGFloat(index % 2) * (side + gap),
+        y: verticalInset + CGFloat(index / 2) * (side + gap),
+        width: side, height: side)
       canvas.addSubview(card)
       cards.append(card)
     }
+    let rows = (visible.count + 1) / 2
+    let contentHeight = 2 * verticalInset + CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * gap
     canvas.frame = NSRect(
       x: 0, y: 0, width: scroll.contentSize.width,
-      height: max(scroll.contentSize.height, y + rowHeight + 10))
+      height: max(scroll.contentSize.height, contentHeight))
     update()
   }
   var ordered: [Clip] { history.items.filter { selected.contains($0.id) } }
