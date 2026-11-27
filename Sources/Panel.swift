@@ -31,48 +31,58 @@ final class Card: NSView, NSDraggingSource {
     setAccessibilityLabel(clip.kind == .image ? "Изображение" : clip.text)
   }
   required init?(coder: NSCoder) { fatalError() }
+  // The thumbnail dimensions are in source pixels. Keep a small crop at or below
+  // its native display size even on Retina screens.
+  static func imageSize(_ image: NSImage, width: CGFloat, scale: CGFloat) -> NSSize {
+    let natural = image.size
+    guard natural.width > 0, natural.height > 0 else { return .zero }
+    let fit = min(1 / max(1, scale), (width - 16) / natural.width, 88 / natural.height)
+    return NSSize(width: natural.width * fit, height: natural.height * fit)
+  }
+
+  func height(for width: CGFloat, scale: CGFloat) -> CGFloat {
+    guard let art else { return 68 }
+    return 32 + max(16, ceil(Self.imageSize(art, width: width, scale: scale).height))
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let rect = bounds.insetBy(dx: 1.5, dy: 1.5)
+    let rect = bounds.insetBy(dx: 1, dy: 1)
     let path = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
     NSColor(white: dark ? 0.19 : 0.946, alpha: 1).setFill()
     path.fill()
     (rank == nil ? NSColor(white: dark ? 0.28 : 0.88, alpha: 1) : NSColor.systemBlue).setStroke()
-    path.lineWidth = 3
+    path.lineWidth = 2
     path.stroke()
     icon?.draw(
-      in: NSRect(x: 9, y: 10, width: 27, height: 27), from: .zero, operation: .sourceOver,
+      in: NSRect(x: 7, y: 5, width: 16, height: 16), from: .zero, operation: .sourceOver,
       fraction: 1, respectFlipped: true, hints: nil)
     let age = max(0, Int(Date().timeIntervalSince(clip.date)))
     let time =
       age < 60
-      ? "Только что"
+      ? "Сейчас"
       : age < 3600 ? "\(age/60) мин" : age < 86400 ? "\(age/3600) ч" : "\(age/86400) д"
     let attrs: [NSAttributedString.Key: Any] = [
-      .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+      .font: NSFont.systemFont(ofSize: 10, weight: .medium),
       .foregroundColor: NSColor.secondaryLabelColor,
     ]
-    (time as NSString).draw(
-      at: NSPoint(
-        x: bounds.width - (time as NSString).size(withAttributes: attrs).width - 10, y: 10),
-      withAttributes: attrs)
-    let area = NSRect(x: 12, y: 51, width: bounds.width - 24, height: bounds.height - 61)
+    (time as NSString).draw(at: NSPoint(x: 27, y: 7), withAttributes: attrs)
     if let image = art {
-      let scale = min(area.width / image.size.width, area.height / image.size.height)
-      let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+      let size = Self.imageSize(image, width: bounds.width, scale: window?.backingScaleFactor ?? 1)
       let r = NSRect(
-        x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width,
-        height: size.height)
+        x: bounds.midX - size.width / 2,
+        y: 24 + (bounds.height - 32 - size.height) / 2,
+        width: size.width, height: size.height)
       NSGraphicsContext.saveGraphicsState()
-      NSBezierPath(roundedRect: r, xRadius: 10, yRadius: 10).addClip()
+      NSBezierPath(roundedRect: r, xRadius: 3, yRadius: 3).addClip()
       image.draw(
         in: r, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       NSGraphicsContext.restoreGraphicsState()
     } else if let text = clip.text {
       (String(text.prefix(800)) as NSString).draw(
-        with: NSRect(x: 12, y: 43, width: bounds.width - 24, height: bounds.height - 50),
+        with: NSRect(x: 8, y: 26, width: bounds.width - 16, height: bounds.height - 32),
         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
-        attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
+        attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
     }
     if let rank {
       let s = "\(rank)" as NSString
@@ -81,7 +91,7 @@ final class Card: NSView, NSDraggingSource {
         .foregroundColor: NSColor.white,
       ]
       let w = max(20, s.size(withAttributes: a).width + 10)
-      let r = NSRect(x: bounds.width - w - 7, y: bounds.height - 25, width: w, height: 19)
+      let r = NSRect(x: bounds.width - w - 5, y: 4, width: w, height: 19)
       NSColor.systemBlue.setFill()
       NSBezierPath(roundedRect: r, xRadius: 9, yRadius: 9).fill()
       s.draw(
@@ -133,6 +143,12 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   let canvas = Flipped(), scroll = NSScrollView(), search = NSSearchField(), bar = NSView()
   private let notice = NSTextField(labelWithString: ""), pasteButton = NSButton()
   private var preview: NSPanel?, previewing = false
+  private var outsideClicks: Any?
+  private var activationObserver: NSObjectProtocol?
+  private var dragging = false
+  private var trackingMenu = false
+  private var pinButton: NSButton!
+  private var pinned: Bool { Preferences.defaults.bool(forKey: "pinPanel") }
   private var cards = [Card](), visible = [Clip](), icons = [String: NSImage]()
   private(set) var selected = Set<UUID>()
   private var anchor: UUID?, cursor: UUID?, pendingEnter = false
@@ -194,6 +210,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       return b
     }
     _ = button("eye", "Быстрый просмотр (пробел)", #selector(showPreview), 8, 30)
+    pinButton = button("pin", "Закрепить панель", #selector(togglePin), 76, 27)
     _ = button("trash", "Удалить выбранное", #selector(deleteSelected), 44, 30)
     pasteButton.title = "Вставить"
     pasteButton.bezelStyle = .rounded
@@ -203,6 +220,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     bar.addSubview(pasteButton)
     _ = button("ellipsis.circle", "Способ передачи и действия", #selector(menuAction(_:)), 194, 30)
     _ = button("gearshape", "Настройки", #selector(openSettings), 232, 30)
+    let close = button("xmark.circle", "Закрыть панель (Esc)", #selector(dismiss), 238, 28)
+    close.frame.origin.y = 51
     window.handle = { [weak self] in self?.key($0) ?? false }
   }
   func show(target: FocusTarget?) {
@@ -226,7 +245,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     let h = window.frame.height
     scroll.frame = NSRect(x: 0, y: 86, width: 274, height: h - 86)
     bar.frame = NSRect(x: 0, y: 0, width: 274, height: 86)
-    search.frame = NSRect(x: 12, y: 53, width: 250, height: 24)
+    search.frame = NSRect(x: 12, y: 53, width: 221, height: 24)
     notice.frame = NSRect(x: 12, y: 34, width: 250, height: 14)
     selected = []
     anchor = nil
@@ -235,10 +254,51 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     if let first = visible.first { select(first.id, flags: []) }
     scroll.contentView.scroll(to: .zero)
     scroll.reflectScrolledClipView(scroll.contentView)
+    updatePin()
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(canvas)
+    outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [
+      .leftMouseDown, .rightMouseDown, .otherMouseDown,
+    ]) { [weak self] _ in
+      self?.dismissIfUnpinned()
+    }
+    activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+        app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+      else { return }
+      self?.dismissIfUnpinned()
+    }
   }
-  func dismiss() {
+
+  private func dismissIfUnpinned() {
+    if !pinned && !dragging && !trackingMenu { dismiss() }
+  }
+
+  private func updatePin() {
+    let title = pinned ? "Открепить панель" : "Закрепить панель"
+    pinButton.image = NSImage(
+      systemSymbolName: pinned ? "pin.fill" : "pin", accessibilityDescription: title)
+    pinButton.contentTintColor = pinned ? .controlAccentColor : nil
+    pinButton.toolTip = title
+    pinButton.setAccessibilityLabel(title)
+  }
+
+  @objc private func togglePin() {
+    Preferences.defaults.set(!pinned, forKey: "pinPanel")
+    updatePin()
+  }
+
+  @objc func dismiss() {
+    if let outsideClicks {
+      NSEvent.removeMonitor(outsideClicks)
+      self.outsideClicks = nil
+    }
+    if let activationObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+      self.activationObserver = nil
+    }
     preview?.orderOut(nil)
     previewing = false
     pendingEnter = false
@@ -253,8 +313,13 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     selected.formIntersection(visible.map(\.id))
     cards.forEach { $0.removeFromSuperview() }
     cards.removeAll(keepingCapacity: true)
-    var y: CGFloat = 16
-    for clip in visible {
+    let inset: CGFloat = 9
+    let gap: CGFloat = 6
+    let width = floor((scroll.contentSize.width - 2 * inset - gap) / 2)
+    let scale = window.screen?.backingScaleFactor ?? 1
+    var y: CGFloat = 10
+    var rowHeight: CGFloat = 0
+    for (index, clip) in visible.enumerated() {
       if icons[clip.source] == nil,
         let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clip.source)
       {
@@ -263,13 +328,21 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       let card = Card(
         clip, thumbnail: clip.kind == .image ? history.thumbnail(clip) : nil,
         icon: icons[clip.source], shelf: self)
-      let height: CGFloat = clip.kind == .image ? 180 : 90
-      card.frame = NSRect(x: 12, y: y, width: 250, height: height)
+      let column = index % 2
+      if column == 0 && index > 0 {
+        y += rowHeight + gap
+        rowHeight = 0
+      }
+      let height = card.height(for: width, scale: scale)
+      card.frame = NSRect(
+        x: inset + CGFloat(column) * (width + gap), y: y, width: width, height: height)
+      rowHeight = max(rowHeight, height)
       canvas.addSubview(card)
       cards.append(card)
-      y += height + 10
     }
-    canvas.frame = NSRect(x: 0, y: 0, width: 274, height: max(scroll.contentSize.height, y + 4))
+    canvas.frame = NSRect(
+      x: 0, y: 0, width: scroll.contentSize.width,
+      height: max(scroll.contentSize.height, y + rowHeight + 10))
     update()
   }
   var ordered: [Clip] { history.items.filter { selected.contains($0.id) } }
@@ -361,7 +434,13 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     case 125, 126, 123, 124:
       guard !visible.isEmpty else { return true }
       let i = visible.firstIndex(where: { $0.id == cursor }) ?? 0
-      let n = max(0, min(visible.count - 1, i + ([125, 124].contains(e.keyCode) ? 1 : -1)))
+      let n: Int
+      switch e.keyCode {
+      case 125: n = i / 2 < (visible.count - 1) / 2 ? min(i + 2, visible.count - 1) : i
+      case 126: n = i >= 2 ? i - 2 : i
+      case 123: n = max(0, i - 1)
+      default: n = min(visible.count - 1, i + 1)
+      }
       select(visible[n].id, flags: e.modifierFlags)
       canvas.scrollToVisible(cards[n].frame)
       return true
@@ -410,15 +489,34 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     panel.isReleasedWhenClosed = false
     panel.level = .floating
     panel.title = clip.kind == .image ? "Изображение" : "Текст"
-    let w = min(750, screen.visibleFrame.width - 315)
-    let h = min(560, screen.visibleFrame.height - 40)
-    panel.setFrame(
-      NSRect(x: window.frame.minX - w - 9, y: window.frame.midY - h / 2, width: w, height: h),
-      display: false)
+    let area = screen.visibleFrame
+    let maxWidth = max(160, min(750, window.frame.minX - area.minX - 10))
+    let maxHeight = max(100, min(560, area.height - 40))
+    var contentSize = NSSize(width: maxWidth, height: maxHeight - 30)
+    var image: NSImage?
+    if clip.kind == .image, let loaded = NSImage(contentsOf: history.url(clip)),
+      let rep = loaded.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0
+    {
+      loaded.size = NSSize(
+        width: CGFloat(rep.pixelsWide) / screen.backingScaleFactor,
+        height: CGFloat(rep.pixelsHigh) / screen.backingScaleFactor)
+      let fit = min(1, maxWidth / loaded.size.width, contentSize.height / loaded.size.height)
+      contentSize = NSSize(
+        width: max(180, ceil(loaded.size.width * fit)),
+        height: max(46, ceil(loaded.size.height * fit)))
+      image = loaded
+    }
+    panel.setContentSize(contentSize)
+    panel.setFrameOrigin(
+      NSPoint(
+        x: max(area.minX, window.frame.minX - panel.frame.width - 9),
+        y: min(
+          area.maxY - panel.frame.height, max(area.minY, window.frame.midY - panel.frame.height / 2)
+        )))
     if clip.kind == .image {
       let v = NSImageView()
-      v.image = NSImage(contentsOf: history.url(clip))
-      v.imageScaling = .scaleProportionallyUpOrDown
+      v.image = image
+      v.imageScaling = .scaleProportionallyDown
       panel.contentView = v
     } else {
       let sv = NSScrollView()
@@ -460,6 +558,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     let c = menu.addItem(
       withTitle: "Скопировать выбранное", action: #selector(copyOnly), keyEquivalent: "")
     c.target = self
+    trackingMenu = true
+    defer { trackingMenu = false }
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
   }
   @objc private func setMode(_ sender: NSMenuItem) {
@@ -477,7 +577,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     guard !clips.isEmpty else { return }
     do {
       let objects = try transfer.representations(clips)
-      let dragging = zip(objects, clips).enumerated().map { n, pair -> NSDraggingItem in
+      let draggingItems = zip(objects, clips).enumerated().map { n, pair -> NSDraggingItem in
         let item = NSDraggingItem(pasteboardWriter: pair.0)
         let image =
           history.thumbnail(pair.1) ?? NSImage(
@@ -487,9 +587,13 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
           NSRect(x: p.x + CGFloat(min(n, 3)) * 3, y: p.y, width: 80, height: 54), contents: image)
         return item
       }
-      let session = card.beginDraggingSession(with: dragging, event: event, source: card)
+      dragging = true
+      let session = card.beginDraggingSession(with: draggingItems, event: event, source: card)
       session.draggingFormation = .pile
     } catch { say(error.localizedDescription) }
   }
-  func dragEnded(accepted: Bool) { if accepted { dismiss() } }
+  func dragEnded(accepted: Bool) {
+    dragging = false
+    if accepted { dismiss() }
+  }
 }

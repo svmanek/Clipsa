@@ -149,9 +149,13 @@ final class History {
   func thumbnail(_ entry: Clip) -> NSImage? {
     if let cached = thumbnails.object(forKey: entry.id as NSUUID) { return cached }
     guard let src = CGImageSourceCreateWithURL(url(entry) as CFURL, nil) else { return nil }
+    let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+    let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 400
+    let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 400
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 400,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: min(400, max(width, height)),
     ]
     guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else {
       return nil

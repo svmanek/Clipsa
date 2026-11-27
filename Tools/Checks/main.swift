@@ -81,3 +81,13 @@ let converted = try Data(contentsOf: history.url(history.items.last!))
 let decoded = NSBitmapImageRep(data: converted)!
 precondition(decoded.pixelsWide == bitmap.pixelsWide && decoded.pixelsHigh == bitmap.pixelsHigh)
 print("OK: configurable exclusions, history limit, TIFF import dimensions.")
+
+let small = NSBitmapImageRep(
+  bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 10,
+  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+  isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+let crop = NSPasteboardItem()
+crop.setData(small.representation(using: .png, properties: [:])!, forType: .png)
+offer([crop])
+precondition(history.thumbnail(history.items.last!)?.size == NSSize(width: 32, height: 10))
+print("OK: tiny thumbnails keep their original pixel dimensions.")
