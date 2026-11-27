@@ -48,6 +48,11 @@ let tr = try Transfer(history: next)
 let repr = try tr.representations(next.items)
 let urls = repr.compactMap { $0.string(forType: .fileURL) }.compactMap(URL.init(string:))
 precondition(urls.map(\.lastPathComponent) == (1...8).map { String(format: "%02d.png", $0) })
+let export = try Data(contentsOf: urls[0])
+try Data("receiver-edited".utf8).write(to: urls[0])
+let original = try Data(contentsOf: next.url(next.items[0]))
+precondition(original == image)
+try export.write(to: urls[0])
 try next.remove(Set(ids))
 let remaining = try History(root: root, board: board)
 precondition(remaining.items.isEmpty)
@@ -58,3 +63,21 @@ for u in urls {
 print(
   "OK: ordered captures, thumbnails, persistence, all protected types, source exclusion, mixed protected batch, delete/clear, exported image lifetime and bytes."
 )
+
+let custom = "local.clipshelf.test.confidential"
+UserDefaults.standard.setVolatileDomain(
+  ["ignoredTypes": custom, "limit": 8], forName: UserDefaults.argumentDomain)
+let privateItem = textItem("synthetic")
+privateItem.setString("1", forType: .init(custom))
+offer([privateItem])
+precondition(history.items.map(\.id) == ids)
+offer((1...12).map { textItem("limit-\($0)") })
+precondition(history.items.compactMap(\.text) == (5...12).map { "limit-\($0)" })
+let tiff = NSPasteboardItem()
+let bitmap = NSBitmapImageRep(data: image)!
+tiff.setData(bitmap.tiffRepresentation!, forType: .tiff)
+offer([tiff])
+let converted = try Data(contentsOf: history.url(history.items.last!))
+let decoded = NSBitmapImageRep(data: converted)!
+precondition(decoded.pixelsWide == bitmap.pixelsWide && decoded.pixelsHigh == bitmap.pixelsHigh)
+print("OK: configurable exclusions, history limit, TIFF import dimensions.")

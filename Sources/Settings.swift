@@ -69,10 +69,11 @@ final class Recorder: NSButton {
 
 final class Settings: NSObject {
   let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 470, height: 405), styleMask: [.titled, .closable],
+    contentRect: NSRect(x: 0, y: 0, width: 470, height: 475), styleMask: [.titled, .closable],
     backing: .buffered, defer: false)
   let hotkey: Shortcut, history: History
   let recorder = Recorder(), limit = NSTextField(), excluded = NSTextField(),
+    ignoredTypes = NSTextField(),
     login = NSButton(checkboxWithTitle: "Запускать при входе в macOS", target: nil, action: nil)
   let note = NSTextField(wrappingLabelWithString: "")
   init(_ hotkey: Shortcut, _ history: History) {
@@ -88,8 +89,8 @@ final class Settings: NSObject {
       l.frame = NSRect(x: 22, y: y, width: 420, height: 20)
       content.addSubview(l)
     }
-    label("Вызов истории", 365)
-    recorder.frame = NSRect(x: 20, y: 325, width: 180, height: 32)
+    label("Вызов истории", 435)
+    recorder.frame = NSRect(x: 20, y: 395, width: 180, height: 32)
     recorder.bezelStyle = .rounded
     recorder.target = self
     recorder.action = #selector(record)
@@ -97,14 +98,17 @@ final class Settings: NSObject {
     recorder.recorded = { [weak self] in self?.recorded($0) }
     let shot = NSButton(
       title: "Сочетание для снимка области…", target: self, action: #selector(screenshotSettings))
-    shot.frame = NSRect(x: 204, y: 325, width: 246, height: 32)
+    shot.frame = NSRect(x: 204, y: 395, width: 246, height: 32)
     content.addSubview(shot)
-    label("Лимит истории (8–1000 записей)", 293)
-    limit.frame = NSRect(x: 22, y: 260, width: 110, height: 26)
+    label("Лимит истории (8–1000 записей)", 363)
+    limit.frame = NSRect(x: 22, y: 330, width: 110, height: 26)
     content.addSubview(limit)
-    label("Исключённые приложения · bundle ID через пробел", 219)
-    excluded.frame = NSRect(x: 22, y: 179, width: 425, height: 34)
+    label("Исключённые приложения · bundle ID через пробел", 289)
+    excluded.frame = NSRect(x: 22, y: 249, width: 425, height: 34)
     content.addSubview(excluded)
+    label("Дополнительные исключения · типы буфера через пробел", 219)
+    ignoredTypes.frame = NSRect(x: 22, y: 179, width: 425, height: 30)
+    content.addSubview(ignoredTypes)
     login.frame = NSRect(x: 22, y: 141, width: 395, height: 26)
     login.target = self
     login.action = #selector(toggleLogin)
@@ -122,6 +126,7 @@ final class Settings: NSObject {
   func show() {
     recorder.recording = false
     recorder.title = hotkey.label
+    ignoredTypes.stringValue = Preferences.defaults.string(forKey: "ignoredTypes") ?? ""
     limit.integerValue = Preferences.limit
     excluded.stringValue = Preferences.excluded.sorted().joined(separator: " ")
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
@@ -171,6 +176,7 @@ final class Settings: NSObject {
       return
     }
     Preferences.defaults.set(limit.integerValue, forKey: "limit")
+    Preferences.defaults.set(ignoredTypes.stringValue, forKey: "ignoredTypes")
     Preferences.defaults.set(excluded.stringValue, forKey: "excluded")
     do {
       try history.trim()

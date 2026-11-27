@@ -90,12 +90,17 @@ final class History {
     let current = board.changeCount
     guard current != count else { return }
     count = current
+    let extra = Preferences.defaults.string(forKey: "ignoredTypes") ?? ""
+    let blocked = Self.blocked.union(
+      extra.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init))
     let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-    guard !Preferences.excluded.contains(front), let parts = board.pasteboardItems, !parts.isEmpty
+    guard !Preferences.excluded.contains(front),
+      board.types?.contains(where: { blocked.contains($0.rawValue) }) != true,
+      let parts = board.pasteboardItems, !parts.isEmpty
     else { return }
     guard
       !parts.contains(where: { part in
-        part.types.contains { Self.blocked.contains($0.rawValue) }
+        part.types.contains { blocked.contains($0.rawValue) }
           || Preferences.excluded.contains(part.string(forType: Self.source) ?? "")
       })
     else { return }

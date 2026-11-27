@@ -13,21 +13,41 @@ struct FocusTarget {
     else { return nil }
     return (v as! AXUIElement)
   }
+  private static func attribute(_ item: AXUIElement, _ key: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(item, key as CFString, &value) == .success else {
+      return nil
+    }
+    return value
+  }
+
+  private static func input(in app: AXUIElement) -> AXUIElement? {
+    guard let focused = element(app, kAXFocusedUIElementAttribute) else { return nil }
+    let candidate = element(focused, kAXFocusedUIElementAttribute) ?? focused
+    let role = attribute(candidate, kAXRoleAttribute) as? String
+    let textRoles = [kAXTextAreaRole, kAXTextFieldRole, kAXComboBoxRole]
+    guard
+      role.map(textRoles.contains) == true || attribute(candidate, "AXEditable") as? Bool == true
+    else { return nil }
+    return candidate
+  }
+
   init?() {
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid()
     else { return nil }
     self.app = app
     let root = AXUIElementCreateApplication(app.processIdentifier)
     window = Self.element(root, kAXFocusedWindowAttribute)
-    field = Self.element(root, kAXFocusedUIElementAttribute)
+    field = Self.input(in: root)
   }
   func matches() -> Bool {
     guard !app.isTerminated, app.isActive, let window, let field else { return false }
     let root = AXUIElementCreateApplication(app.processIdentifier)
     guard let now = Self.element(root, kAXFocusedWindowAttribute),
-      let focus = Self.element(root, kAXFocusedUIElementAttribute)
+      let focus = Self.input(in: root)
     else { return false }
-    return CFEqual(now, window) && CFEqual(focus, field)
+    let sheets = Self.attribute(now, "AXSheets") as? [AXUIElement] ?? []
+    return sheets.isEmpty && CFEqual(now, window) && CFEqual(focus, field)
   }
 }
 
@@ -76,7 +96,7 @@ final class Transfer {
       if entry.kind == .image {
         let dest = folder.appendingPathComponent(String(format: "%02d.png", offset + 1))
         let src = history.url(entry)
-        do { try files.linkItem(at: src, to: dest) } catch { try files.copyItem(at: src, to: dest) }
+        try files.copyItem(at: src, to: dest)
         item.setString(dest.absoluteString, forType: .fileURL)
         item.setData(try Data(contentsOf: dest, options: .mappedIfSafe), forType: .png)
       } else {
