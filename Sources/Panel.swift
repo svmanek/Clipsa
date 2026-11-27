@@ -153,17 +153,15 @@ final class Card: NSView, NSDraggingSource {
     guard let shelf else { return }
     window?.makeFirstResponder(shelf.canvas)
     let flags = event.modifierFlags.intersection([.command, .shift])
-    // Wait for mouse-up before removing an item. A drag keeps the selection intact.
-    let deferRemoval = !flags.contains(.shift) && shelf.selected.contains(clip.id)
-    if !deferRemoval { shelf.select(clip.id, flags: flags, mouseClick: true) }
+    // On mouse-up a click toggles membership. A drag uses the selection at gesture start.
     let start = event.locationInWindow
     while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
       if next.type == .leftMouseUp {
-        if deferRemoval { shelf.select(clip.id, flags: flags, mouseClick: true) }
+        shelf.select(clip.id, flags: flags, mouseClick: true)
         return
       }
       if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) >= 4 {
-        shelf.drag(from: self, event: next)
+        shelf.drag(from: self, event: next, flags: flags)
         return
       }
     }
@@ -666,8 +664,16 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       dismiss()
     } catch { say(error.localizedDescription) }
   }
-  func drag(from card: Card, event: NSEvent) {
-    let clips = ordered
+  func clipsForDrag(_ id: UUID, flags: NSEvent.ModifierFlags) -> [Clip] {
+    if flags.contains(.shift) {
+      select(id, flags: flags, mouseClick: true)
+    } else if !selected.contains(id) {
+      select(id, flags: [])
+    }
+    return ordered
+  }
+  func drag(from card: Card, event: NSEvent, flags: NSEvent.ModifierFlags) {
+    let clips = clipsForDrag(card.clip.id, flags: flags)
     guard !clips.isEmpty else { return }
     do {
       let objects = try transfer.representations(clips)

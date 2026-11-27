@@ -73,6 +73,41 @@ func checkRecorder() {
   precondition(!recorder.recording && recorder.title == shortcut.label)
 }
 
+func checkDrag() throws {
+  let transfer = try Transfer(history: history)
+  let shelf = Shelf(history, transfer)
+  // Build the actual shelf offscreen, so testing does not take focus from the user's app.
+  shelf.window.setContentSize(NSSize(width: 274, height: 600))
+  shelf.scroll.frame = NSRect(x: 0, y: 118, width: 274, height: 482)
+  shelf.rebuild()
+  let clips = Array(history.items.reversed())
+  let first = clips[0].id, second = clips[1].id, fourth = clips[3].id
+  func click(_ id: UUID) {
+    let card = shelf.canvas.subviews.compactMap { $0 as? Card }.first { $0.clip.id == id }!
+    let point = card.convert(NSPoint(x: 15, y: 15), to: nil)
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                         windowNumber: shelf.window.windowNumber, context: nil, eventNumber: 0,
+                         clickCount: 1, pressure: 1)!
+    }
+    shelf.window.postEvent(event(.leftMouseUp), atStart: true)
+    card.mouseDown(with: event(.leftMouseDown))
+  }
+  shelf.select(first, flags: [])
+  let single = try transfer.representations(shelf.clipsForDrag(fourth, flags: []))
+  precondition(single.map { $0.string(forType: .string) } == [clips[3].text])
+  precondition(shelf.selected == [fourth])
+  click(second)
+  click(first)
+  click(second)
+  precondition(shelf.selected == [fourth, first])
+  let group = try transfer.representations(shelf.clipsForDrag(first, flags: []))
+  precondition(group.map { $0.string(forType: .string) } == [clips[3].text, clips[0].text])
+  shelf.select(first, flags: [])
+  precondition(shelf.clipsForDrag(fourth, flags: .shift).map(\.id) == Array(clips.prefix(4)).map(\.id))
+  print("OK: single unselected drag, ordered group drag, mouse click toggle and shift range.")
+}
+
 if CommandLine.arguments.contains("--seed") {
   precondition(Preferences.domainName == bundleID)
   defaults.set(20, forKey: "limit")
@@ -99,6 +134,7 @@ if CommandLine.arguments.contains("--seed") {
   checkRecorder()
   precondition(Shortcut().mods == UInt32(optionKey) && defaults.object(forKey: "keyMods") == nil)
   checkInputFilter()
+  try checkDrag()
   defaults.synchronize()
 } else {
   precondition(Preferences.limit == 20 && defaults.bool(forKey: "pinPanel"))

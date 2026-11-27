@@ -70,21 +70,47 @@ final class History {
     RunLoop.main.add(t, forMode: .common)
     timer = t
   }
-  static func png(_ item: NSPasteboardItem) -> Data? {
-    if let data = item.data(forType: .png),
-      let src = CGImageSourceCreateWithData(data as CFData, nil),
-      CGImageSourceGetType(src) as String? == UTType.png.identifier
-    {
-      return data
+  private static func png(_ item: NSPasteboardItem) -> Data? {
+    if item.types.contains(.fileURL) {
+      // Finder can offer an icon and a display name alongside any copied file.
+      guard let urlString = item.string(forType: .fileURL), let url = URL(string: urlString),
+        url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+        let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey]),
+        info.isRegularFile == true, info.contentType?.conforms(to: .image) == true,
+        let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+      else { return nil }
+      return asPNG(data)
     }
-    guard let tiff = item.data(forType: .tiff),
-      let src = CGImageSourceCreateWithData(tiff as CFData, nil),
-      let image = CGImageSourceCreateImageAtIndex(src, 0, nil)
+    for type in [NSPasteboard.PasteboardType.png, .tiff] {
+      if let data = item.data(forType: type), let png = asPNG(data) { return png }
+    }
+    return nil
+  }
+  private static func asPNG(_ data: Data) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let identifier = CGImageSourceGetType(source) as String?,
+      let type = UTType(identifier), type.conforms(to: .image)
     else { return nil }
+    if type == .png { return data }
+
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let image: CGImage?
+    if let orientation = properties?[kCGImagePropertyOrientation] as? Int, orientation != 1,
+      let width = properties?[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties?[kCGImagePropertyPixelHeight] as? Int
+    {
+      let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+      ]
+      image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    } else {
+      image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
     let dest = NSMutableData()
-    guard
-      let encoder = CGImageDestinationCreateWithData(
-        dest, UTType.png.identifier as CFString, 1, nil)
+    guard let image,
+      let encoder = CGImageDestinationCreateWithData(dest, UTType.png.identifier as CFString, 1, nil)
     else { return nil }
     CGImageDestinationAddImage(encoder, image, nil)
     return CGImageDestinationFinalize(encoder) ? dest as Data : nil
@@ -115,7 +141,9 @@ final class History {
           let entry = Clip(id: UUID(), date: Date(), source: source, kind: .image, text: nil)
           try png.write(to: url(entry), options: .atomic)
           added.append(entry)
-        } else if let text = part.string(forType: .string), !text.isEmpty {
+        } else if !part.types.contains(.fileURL), let text = part.string(forType: .string),
+          !text.isEmpty
+        {
           added.append(Clip(id: UUID(), date: Date(), source: source, kind: .text, text: text))
         }
       }

@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: root) }
@@ -106,3 +108,42 @@ precondition(history.items.isEmpty && (board.pasteboardItems ?? []).isEmpty)
 let reloadedAfterClear = try History(root: root, board: board)
 precondition(reloadedAfterClear.items.isEmpty)
 print("OK: clearing all history with or without clearing the pasteboard, including pending changes.")
+
+// Finder also supplies a thumbnail and a display name when copying a file or folder.
+let finder = root.appendingPathComponent("finder-fixtures", isDirectory: true)
+try FileManager.default.createDirectory(at: finder, withIntermediateDirectories: true)
+let icon = small.tiffRepresentation!
+func finderItem(_ url: URL) -> NSPasteboardItem {
+  let item = textItem(url.lastPathComponent)
+  item.setString("com.apple.finder", forType: History.source)
+  item.setString(url.absoluteString, forType: .fileURL)
+  item.setData(icon, forType: .tiff)
+  return item
+}
+let folder = finder.appendingPathComponent("Folder.png", isDirectory: true)
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let pdf = finder.appendingPathComponent("report.pdf")
+let zip = finder.appendingPathComponent("archive.zip")
+let broken = finder.appendingPathComponent("broken.jpg")
+for file in [pdf, zip, broken] { try Data("test".utf8).write(to: file) }
+let unsupported = [folder, pdf, zip, broken, finder.appendingPathComponent("missing.png")]
+offer(unsupported.map(finderItem))
+precondition(history.items.isEmpty)
+let pngFile = finder.appendingPathComponent("Photo with spaces.png")
+try image.write(to: pngFile)
+let jpeg = finder.appendingPathComponent("Rotated photo.jpg")
+let jpegWriter = CGImageDestinationCreateWithURL(jpeg as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+CGImageDestinationAddImage(jpegWriter, bitmap.cgImage!, [kCGImagePropertyOrientation: 6] as CFDictionary)
+precondition(CGImageDestinationFinalize(jpegWriter))
+offer([finderItem(pdf), finderItem(pngFile), finderItem(folder), finderItem(jpeg), textItem("plain text")])
+precondition(history.items.map(\.kind) == [.image, .image, .text])
+let pngCopy = try Data(contentsOf: history.url(history.items[0]))
+precondition(pngCopy == image && history.items[2].text == "plain text")
+let decodedJPEG = try Data(contentsOf: history.url(history.items[1]))
+let rotated = NSBitmapImageRep(data: decodedJPEG)!
+precondition(rotated.pixelsWide == bitmap.pixelsHigh && rotated.pixelsHigh == bitmap.pixelsWide)
+let concealedFile = finderItem(pngFile)
+concealedFile.setString("1", forType: .init("org.nspasteboard.ConcealedType"))
+offer([finderItem(jpeg), concealedFile])
+precondition(history.items.count == 3)
+print("OK: Finder files/folders skip icon and name, original image bytes, JPEG orientation and mixed copy order.")
