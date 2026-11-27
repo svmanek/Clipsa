@@ -151,13 +151,13 @@ func checkDrag() throws {
   shelf.rebuild()
   let clips = Array(history.items.reversed())
   let first = clips[0].id, second = clips[1].id, fourth = clips[3].id
-  func click(_ id: UUID) {
+  func click(_ id: UUID, count: Int = 1) {
     let card = shelf.canvas.subviews.compactMap { $0 as? Card }.first { $0.clip.id == id }!
     let point = card.convert(NSPoint(x: 15, y: 15), to: nil)
     func event(_ type: NSEvent.EventType) -> NSEvent {
       NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
                          windowNumber: shelf.window.windowNumber, context: nil, eventNumber: 0,
-                         clickCount: 1, pressure: 1)!
+                         clickCount: count, pressure: 1)!
     }
     shelf.window.postEvent(event(.leftMouseUp), atStart: true)
     card.mouseDown(with: event(.leftMouseDown))
@@ -174,6 +174,13 @@ func checkDrag() throws {
   precondition(group.map { $0.string(forType: .string) } == [clips[3].text, clips[0].text])
   shelf.select(first, flags: [])
   precondition(shelf.clipsForDrag(fourth, flags: .shift).map(\.id) == Array(clips.prefix(4)).map(\.id))
+  click(second)
+  click(second, count: 2)
+  precondition(shelf.ordered.map(\.id) == [second])
+  // A mouse event with a double-click count on a different tile is still an ordinary click.
+  click(first)
+  click(fourth, count: 2)
+  precondition(shelf.ordered.map(\.id) == [second, first, fourth])
   print("OK: single unselected drag, ordered group drag, mouse click toggle and shift range.")
 }
 

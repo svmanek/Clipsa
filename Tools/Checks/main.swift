@@ -147,3 +147,12 @@ concealedFile.setString("1", forType: .init("org.nspasteboard.ConcealedType"))
 offer([finderItem(jpeg), concealedFile])
 precondition(history.items.count == 3)
 print("OK: Finder files/folders skip icon and name, original image bytes, JPEG orientation and mixed copy order.")
+
+let textClip = Clip(id: UUID(), date: Date(), source: "", kind: .text, text: "mix")
+let imageClip = Clip(id: UUID(), date: Date(), source: "", kind: .image, text: nil)
+for mixed in [[textClip, imageClip], [imageClip, textClip], [imageClip, textClip, imageClip]] {
+  precondition(SendMode.batch.effective(for: mixed) == .sequence)
+}
+precondition(SendMode.batch.effective(for: [imageClip, imageClip]) == .batch)
+precondition(SendMode.sequence.effective(for: [imageClip, imageClip]) == .sequence)
+print("OK: mixed selections use ordered single-item pastes and homogeneous batches keep their mode.")

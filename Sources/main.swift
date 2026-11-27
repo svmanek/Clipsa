@@ -62,7 +62,8 @@ final class App: NSObject, NSApplicationDelegate {
     statusItem.button?.target = self
     statusItem.button?.action = #selector(statusClick)
     statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-    statusItem.button?.toolTip = "Clipsa"
+    statusItem.button?.toolTip = AXIsProcessTrusted()
+      ? "Clipsa · Доступ к вставке разрешён" : "Clipsa · Для вставки нужен Универсальный доступ"
     settings.edgeChanged = { [weak self] in
       self?.hotEdge.configure(enabled: HotEdge.enabled, delay: HotEdge.delay)
     }
@@ -98,12 +99,14 @@ final class App: NSObject, NSApplicationDelegate {
       let menu = NSMenu()
       menu.addItem(withTitle: lastStatus, action: nil, keyEquivalent: "")
       menu.addItem(.separator())
+      let trusted = AXIsProcessTrusted()
       for (t, s) in [
         ("История", #selector(toggle)), ("Настройки…", #selector(prefs)),
-        ("Разрешить вставку…", #selector(access)), ("Завершить Clipsa", #selector(quit)),
+        (trusted ? "Доступ к вставке разрешён" : "Разрешить вставку…", #selector(access)), ("Завершить Clipsa", #selector(quit)),
       ] {
         let i = menu.addItem(withTitle: t, action: s, keyEquivalent: "")
         i.target = self
+        if s == #selector(access), trusted { i.action = nil }
       }
       statusItem.menu = menu
       statusItem.button?.performClick(nil)
@@ -115,6 +118,7 @@ final class App: NSObject, NSApplicationDelegate {
   @objc func prefs() { settings.show() }
   @objc func access() {
     shelf.dismiss()
+    guard !AXIsProcessTrusted() else { report("Доступ к вставке разрешён."); return }
     let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
     if !AXIsProcessTrustedWithOptions(opts) {
       report("Разрешите Clipsa в Универсальном доступе, затем снова откройте историю.")

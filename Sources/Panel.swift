@@ -84,7 +84,7 @@ final class Card: NSView, NSDraggingSource {
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    toolTip = clip.kind.title
+    toolTip = clip.kind.title + " · Двойной щелчок вставляет эту карточку"
     setAccessibilityLabel(
       clip.kind == .text ? [clip.kind.title, clip.text].compactMap { $0 }.joined(separator: ". ")
         : clip.kind.title)
@@ -182,7 +182,7 @@ final class Card: NSView, NSDraggingSource {
     let start = event.locationInWindow
     while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
       if next.type == .leftMouseUp {
-        shelf.select(clip.id, flags: flags, mouseClick: true)
+        shelf.click(clip, count: event.clickCount, flags: flags)
         return
       }
       if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) >= 4 {
@@ -222,6 +222,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   private var cards = [Card](), visible = [Clip](), icons = [String: NSImage]()
   private(set) var selected = [UUID]()
   private var anchor: UUID?, cursor: UUID?, pendingEnter = false
+  private var lastClicked: UUID?
   private let history: History, transfer: Transfer
   private var target: FocusTarget?
   var preferences: () -> Void = {}
@@ -325,6 +326,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       return
     }
     self.target = target
+    lastClicked = nil
     search.stringValue = ""
     notice.stringValue = ""
     pendingEnter = false
@@ -455,7 +457,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       ? (history.items.isEmpty ? "История пуста" : "Совпадений нет")
       : selected.isEmpty
         ? "Выберите записи"
-        : "Выбрано: \(selected.count) · \(mode == .sequence ? "по очереди" : "пакетом")"
+        : "Выбрано: \(selected.count) · \(mode.effective(for: ordered) == .sequence ? "по очереди" : "пакетом")"
     notice.stringValue = text
     notice.toolTip = text
   }
@@ -559,18 +561,30 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     default: return false
     }
   }
+  func click(_ clip: Clip, count: Int, flags: NSEvent.ModifierFlags) {
+    if count == 2, flags.isEmpty, lastClicked == clip.id {
+      lastClicked = nil
+      select(clip.id, flags: [])
+      performPaste()
+    } else {
+      lastClicked = flags.isEmpty ? clip.id : nil
+      select(clip.id, flags: flags, mouseClick: true)
+    }
+  }
   @objc func performPaste() {
     let entries = ordered
     guard !entries.isEmpty else { return }
     guard AXIsProcessTrusted() else {
-      permission()
+      say("Нужен доступ к вставке. Откройте «…» → «Разрешить вставку».")
       return
     }
     guard let target else {
       say("Сначала откройте историю из нужного окна.")
       return
     }
+    let shelfHadFocus = NSRunningApplication.current.isActive
     dismiss()
+    if shelfHadFocus && !target.app.isActive { target.app.activate(options: []) }
     transfer.start(entries, target: target, mode: mode)
   }
   @objc private func deselectAll() {
@@ -687,6 +701,9 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       withTitle: "Скопировать выбранное", action: #selector(copyOnly), keyEquivalent: "")
     c.target = self
     c.isEnabled = !selected.isEmpty
+    if !AXIsProcessTrusted() {
+      menu.addItem(withTitle: "Разрешить вставку…", action: #selector(requestPasteAccess), keyEquivalent: "").target = self
+    }
     menu.addItem(.separator())
     let canRead = recognitionTask == nil && selected.count == 1 && ordered.first?.kind == .image
     for (title, action) in [("Распознать текст", #selector(readOnMac)),
@@ -705,6 +722,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     defer { trackingMenu = false }
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
   }
+  @objc private func requestPasteAccess() { permission() }
   @objc private func readOnMac() { recognize(.local) }
   @objc private func readInCloud() { recognize(.openAI) }
   @objc private func cancelRecognition() { recognitionTask?.cancel() }

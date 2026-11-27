@@ -33,7 +33,7 @@ struct FocusTarget {
   }
 
   init?() {
-    guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid()
+    guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid()
     else { return nil }
     self.app = app
     let root = AXUIElementCreateApplication(app.processIdentifier)
@@ -51,7 +51,15 @@ struct FocusTarget {
   }
 }
 
-enum SendMode: String { case sequence, batch }
+enum SendMode: String {
+  case sequence, batch
+
+  func effective(for entries: [Clip]) -> SendMode {
+    // Chat editors commonly consume either files or plain text from one paste event.
+    guard self == .batch, let first = entries.first else { return self }
+    return entries.contains { $0.kind != first.kind } ? .sequence : .batch
+  }
+}
 
 final class Transfer {
   private let history: History
@@ -161,7 +169,7 @@ final class Transfer {
       return
     }
     guard !objects.isEmpty else { return }
-    let batches = mode == .batch ? [objects] : objects.map { [$0] }
+    let batches = mode.effective(for: entries) == .batch ? [objects] : objects.map { [$0] }
     let token = UUID()
     run = token
     sent = 0
@@ -192,7 +200,9 @@ final class Transfer {
         return
       }
       guard target.matches() else {
-        if started || Date() >= deadline || !target.app.isActive {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let switchedApp = front != nil && front != getpid() && front != target.app.processIdentifier
+        if started || Date() >= deadline || switchedApp {
           self.cancel("Изменилось окно или поле")
         }
         return
