@@ -6,6 +6,10 @@ final class ShelfWindow: NSPanel {
   private var secondaryClickStarted = false
   override var canBecomeKey: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if attachedSheet != nil {
+      super.sendEvent(event)
+      return
+    }
     if let secondaryClick {
       if event.type == .rightMouseDown {
         secondaryClickStarted = true
@@ -189,7 +193,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   private var activationObserver: NSObjectProtocol?
   private var dragging = false
   private var trackingMenu = false
-  private var pinButton: NSButton!
+  private var pinButton: NSButton!, deselectButton: NSButton!
+  private let footerHeight: CGFloat = 118
   private var pinned: Bool { Preferences.defaults.bool(forKey: "pinPanel") }
   private var cards = [Card](), visible = [Clip](), icons = [String: NSImage]()
   private(set) var selected = [UUID]()
@@ -247,7 +252,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       b.isBordered = false
       b.toolTip = title
       b.setAccessibilityLabel(title)
-      b.frame = NSRect(x: x, y: 7, width: width, height: 27)
+      b.frame = NSRect(x: x, y: 39, width: width, height: 27)
       bar.addSubview(b)
       return b
     }
@@ -258,17 +263,34 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     pasteButton.bezelStyle = .rounded
     pasteButton.target = self
     pasteButton.action = #selector(performPaste)
-    pasteButton.frame = NSRect(x: 111, y: 6, width: 82, height: 29)
+    pasteButton.frame = NSRect(x: 111, y: 38, width: 82, height: 29)
     bar.addSubview(pasteButton)
     _ = button("ellipsis.circle", "Способ передачи и действия", #selector(menuAction(_:)), 194, 30)
     _ = button("gearshape", "Настройки", #selector(openSettings), 232, 30)
     let close = button("xmark.circle", "Закрыть панель (Esc)", #selector(dismiss), 238, 28)
-    close.frame.origin.y = 51
+    close.frame.origin.y = 83
+
+    let divider = NSBox()
+    divider.boxType = .separator
+    divider.frame = NSRect(x: 12, y: 34, width: 250, height: 1)
+    bar.addSubview(divider)
+    func footerButton(_ symbol: String, _ title: String, _ action: Selector, x: CGFloat) -> NSButton {
+      let b = button(symbol, title, action, x, 124)
+      b.title = title
+      b.font = .systemFont(ofSize: 11, weight: .medium)
+      b.imagePosition = .imageLeading
+      b.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+      b.frame.origin.y = 5
+      return b
+    }
+    deselectButton = footerButton("square.dashed", "Снять выделение", #selector(deselectAll), x: 8)
+    _ = footerButton("eraser", "Очистить всё…", #selector(clearAll), x: 142)
     pasteButton.toolTip = "Вставить выбранное (Return или правый клик в панели)"
     window.handle = { [weak self] in self?.key($0) ?? false }
     window.secondaryClick = { [weak self] in self?.performPaste() }
   }
   func show(target: FocusTarget?) {
+    guard window.attachedSheet == nil else { return }
     if window.isVisible {
       dismiss()
       return
@@ -287,10 +309,10 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
         x: area.maxX - 282, y: area.minY + 8, width: 274, height: max(220, top - area.minY - 16)),
       display: false)
     let h = window.frame.height
-    scroll.frame = NSRect(x: 0, y: 86, width: 274, height: h - 86)
-    bar.frame = NSRect(x: 0, y: 0, width: 274, height: 86)
-    search.frame = NSRect(x: 12, y: 53, width: 221, height: 24)
-    notice.frame = NSRect(x: 12, y: 34, width: 250, height: 14)
+    scroll.frame = NSRect(x: 0, y: footerHeight, width: 274, height: h - footerHeight)
+    bar.frame = NSRect(x: 0, y: 0, width: 274, height: footerHeight)
+    search.frame = NSRect(x: 12, y: 85, width: 221, height: 24)
+    notice.frame = NSRect(x: 12, y: 66, width: 250, height: 14)
     selected = []
     anchor = nil
     cursor = nil
@@ -317,7 +339,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   }
 
   private func dismissIfUnpinned() {
-    if !pinned && !dragging && !trackingMenu { dismiss() }
+    if !pinned && !dragging && !trackingMenu && window.attachedSheet == nil { dismiss() }
   }
 
   private func updatePin() {
@@ -397,10 +419,11 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       card.setAccessibilitySelected(card.rank != nil)
       card.setAccessibilityValue(card.rank.map { String($0) } ?? "")
     }
+    deselectButton.isEnabled = !selected.isEmpty
     pasteButton.isEnabled = !selected.isEmpty
     let text =
       visible.isEmpty
-      ? (search.stringValue.isEmpty ? "История пуста" : "Совпадений нет")
+      ? (history.items.isEmpty ? "История пуста" : "Совпадений нет")
       : selected.isEmpty
         ? "Выберите записи"
         : "Выбрано: \(selected.count) · \(mode == .sequence ? "по очереди" : "пакетом")"
@@ -516,6 +539,21 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     }
     dismiss()
     transfer.start(entries, target: target, mode: mode)
+  }
+  @objc private func deselectAll() {
+    selected.removeAll()
+    anchor = nil
+    pendingEnter = false
+    if previewing { closePreview() }
+    window.makeFirstResponder(canvas)
+    update()
+  }
+  @objc private func clearAll() {
+    if previewing { closePreview() }
+    pendingEnter = false
+    confirmHistoryClear(history, in: window, includingPasteboard: true) { [weak self] message in
+      self?.say(message)
+    }
   }
   @objc func deleteSelected() {
     guard !selected.isEmpty else { return }

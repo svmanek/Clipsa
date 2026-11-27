@@ -184,16 +184,8 @@ final class Settings: NSObject {
     } catch { note.stringValue = error.localizedDescription }
   }
   @objc private func clearAll() {
-    let alert = NSAlert()
-    alert.messageText = "Очистить историю Clipsa?"
-    alert.informativeText = "Будут удалены все записи Clipsa на этом Mac."
-    alert.addButton(withTitle: "Отмена")
-    alert.addButton(withTitle: "Очистить")
-    if alert.runModal() == .alertSecondButtonReturn {
-      do {
-        try history.remove(Set(history.items.map(\.id)))
-        note.stringValue = "История очищена."
-      } catch { note.stringValue = error.localizedDescription }
+    confirmHistoryClear(history, in: window, includingPasteboard: false) { [weak self] message in
+      self?.note.stringValue = message
     }
   }
   @objc private func toggleLogin() {

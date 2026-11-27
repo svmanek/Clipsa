@@ -143,6 +143,10 @@ final class History {
     changed?()
   }
   func remove(_ ids: Set<UUID>) throws { try replace(items.filter { !ids.contains($0.id) }) }
+  func clear(includingPasteboard: Bool) throws {
+    try replace([])
+    count = includingPasteboard ? board.clearContents() : board.changeCount
+  }
   func trim() throws {
     if items.count > Preferences.limit { try replace(Array(items.suffix(Preferences.limit))) }
   }
