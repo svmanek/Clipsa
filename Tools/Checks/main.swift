@@ -2,7 +2,7 @@ import AppKit
 
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: root) }
-let board = NSPasteboard(name: .init(rawValue: "ClipShelf-QA-" + UUID().uuidString))
+let board = NSPasteboard(name: .init(rawValue: "Clipsa-QA-" + UUID().uuidString))
 defer { board.releaseGlobally() }
 let history = try History(root: root, board: board)
 let image = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))

@@ -80,7 +80,7 @@ final class Settings: NSObject {
     self.hotkey = hotkey
     self.history = history
     super.init()
-    window.title = "Настройки ClipShelf"
+    window.title = "Настройки Clipsa"
     window.isReleasedWhenClosed = false
     window.center()
     let content = window.contentView!
@@ -185,8 +185,8 @@ final class Settings: NSObject {
   }
   @objc private func clearAll() {
     let alert = NSAlert()
-    alert.messageText = "Очистить историю ClipShelf?"
-    alert.informativeText = "Будут удалены все записи ClipShelf на этом Mac."
+    alert.messageText = "Очистить историю Clipsa?"
+    alert.informativeText = "Будут удалены все записи Clipsa на этом Mac."
     alert.addButton(withTitle: "Отмена")
     alert.addButton(withTitle: "Очистить")
     if alert.runModal() == .alertSecondButtonReturn {

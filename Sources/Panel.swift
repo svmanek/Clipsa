@@ -97,18 +97,19 @@ final class Card: NSView, NSDraggingSource {
   override func mouseDown(with event: NSEvent) {
     guard let shelf else { return }
     window?.makeFirstResponder(shelf.canvas)
-    if event.clickCount == 2 {
+    let flags = event.modifierFlags.intersection([.command, .shift])
+    if event.clickCount == 2 && flags.isEmpty {
       shelf.select(clip.id, flags: [])
       shelf.performPaste()
       return
     }
-    let plain = event.modifierFlags.intersection([.command, .shift]).isEmpty
-    let delay = plain && shelf.selected.contains(clip.id)
-    if !delay { shelf.select(clip.id, flags: event.modifierFlags) }
+    // A Command-click removes on release, so dragging a selected card keeps the group intact.
+    let deferRemoval = flags == .command && shelf.selected.contains(clip.id)
+    if !deferRemoval { shelf.select(clip.id, flags: flags, additiveClick: true) }
     let start = event.locationInWindow
     while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
       if next.type == .leftMouseUp {
-        if delay { shelf.select(clip.id, flags: []) }
+        if deferRemoval { shelf.select(clip.id, flags: flags, additiveClick: true) }
         return
       }
       if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) >= 4 {
@@ -118,7 +119,7 @@ final class Card: NSView, NSDraggingSource {
     }
   }
   override func accessibilityPerformPress() -> Bool {
-    shelf?.select(clip.id, flags: [])
+    shelf?.select(clip.id, flags: [], additiveClick: true)
     return true
   }
   func draggingSession(
@@ -357,17 +358,22 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     notice.stringValue = s
     notice.toolTip = s
   }
-  func select(_ id: UUID, flags: NSEvent.ModifierFlags) {
+  func select(_ id: UUID, flags: NSEvent.ModifierFlags, additiveClick: Bool = false) {
     if flags.contains(.shift), let anchor, let a = visible.firstIndex(where: { $0.id == anchor }),
       let b = visible.firstIndex(where: { $0.id == id })
     {
       let range = Set(visible[min(a, b)...max(a, b)].map(\.id))
       if flags.contains(.command) { selected.formUnion(range) } else { selected = range }
-    } else if flags.contains(.command) {
-      if !selected.insert(id).inserted { selected.remove(id) }
-      anchor = id
     } else {
-      selected = [id]
+      if flags.contains(.command) {
+        if selected.remove(id) == nil {
+          if additiveClick { selected = [id] } else { selected.insert(id) }
+        }
+      } else if additiveClick {
+        selected.insert(id)
+      } else {
+        selected = [id]
+      }
       anchor = id
     }
     cursor = id

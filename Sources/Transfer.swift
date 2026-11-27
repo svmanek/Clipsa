@@ -92,7 +92,7 @@ final class Transfer {
     }
     return try entries.enumerated().map { offset, entry in
       let item = NSPasteboardItem()
-      item.setString("ClipShelf", forType: History.marker)
+      item.setString("Clipsa", forType: History.marker)
       if entry.kind == .image {
         let dest = folder.appendingPathComponent(String(format: "%02d.png", offset + 1))
         let src = history.url(entry)
@@ -132,7 +132,7 @@ final class Transfer {
   func start(_ entries: [Clip], target: FocusTarget, mode: SendMode) {
     cancel()
     guard AXIsProcessTrusted() else {
-      status("Для вставки разрешите ClipShelf в Универсальном доступе.")
+      status("Для вставки разрешите Clipsa в Универсальном доступе.")
       return
     }
     guard target.window != nil, target.field != nil else {

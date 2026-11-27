@@ -32,11 +32,11 @@ final class App: NSObject, NSApplicationDelegate {
     history.failed = { [weak self] t in self?.report(t) }
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     statusItem.button?.image = NSImage(
-      systemSymbolName: "square.stack.3d.up", accessibilityDescription: "ClipShelf")
+      systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Clipsa")
     statusItem.button?.target = self
     statusItem.button?.action = #selector(statusClick)
     statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-    statusItem.button?.toolTip = "ClipShelf"
+    statusItem.button?.toolTip = "Clipsa"
     shortcut.action = { [weak self] in self?.toggle() }
     if !shortcut.install() { report("Сочетание занято. Выберите другое в настройках.") }
     let menu = NSMenu()
@@ -70,7 +70,7 @@ final class App: NSObject, NSApplicationDelegate {
       menu.addItem(.separator())
       for (t, s) in [
         ("История", #selector(toggle)), ("Настройки…", #selector(prefs)),
-        ("Разрешить вставку…", #selector(access)), ("Завершить ClipShelf", #selector(quit)),
+        ("Разрешить вставку…", #selector(access)), ("Завершить Clipsa", #selector(quit)),
       ] {
         let i = menu.addItem(withTitle: t, action: s, keyEquivalent: "")
         i.target = self
@@ -87,7 +87,7 @@ final class App: NSObject, NSApplicationDelegate {
     shelf.dismiss()
     let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
     if !AXIsProcessTrustedWithOptions(opts) {
-      report("Разрешите ClipShelf в Универсальном доступе, затем снова откройте историю.")
+      report("Разрешите Clipsa в Универсальном доступе, затем снова откройте историю.")
     }
   }
   @objc func quit() { NSApp.terminate(nil) }
