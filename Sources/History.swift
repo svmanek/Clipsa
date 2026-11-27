@@ -142,7 +142,7 @@ final class History {
           try png.write(to: url(entry), options: .atomic)
           added.append(entry)
         } else if !part.types.contains(.fileURL), let text = part.string(forType: .string),
-          !text.isEmpty
+          !text.isEmpty, !Self.looksLikeAPIKey(text)
         {
           added.append(Clip(id: UUID(), date: Date(), source: source, kind: .text, text: text))
         }
@@ -159,6 +159,17 @@ final class History {
     }
   }
 
+  // A key copied from the provider's website may be ordinary text on the pasteboard.
+  private static func looksLikeAPIKey(_ text: String) -> Bool {
+    guard text.utf8.count <= 1024 else { return false }
+    let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return token.hasPrefix("sk-") && token.utf8.count >= 32
+      && token.utf8.allSatisfy { byte in
+        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte)
+          || byte == 45 || byte == 95
+      }
+  }
+
   private func discardFiles(_ entries: [Clip]) {
     for item in entries where item.kind == .image {
       try? files.removeItem(at: url(item))
@@ -172,6 +183,16 @@ final class History {
     items = next
     discardFiles(removed)
     changed?()
+  }
+  func addRecognition(_ text: String, from imageID: UUID) throws -> Clip? {
+    guard items.contains(where: { $0.id == imageID && $0.kind == .image }) else { return nil }
+    let entry = Clip(id: UUID(), date: Date(), source: Bundle.main.bundleIdentifier ?? "local.clipshelf.mac",
+                     kind: .text, text: text)
+    // Keep the source image alongside its transcription even at the history limit.
+    let overflow = max(0, items.count + 1 - Preferences.limit)
+    let expired = Set(items.lazy.filter { $0.id != imageID }.prefix(overflow).map(\.id))
+    try replace(items.filter { !expired.contains($0.id) } + [entry])
+    return entry
   }
   func remove(_ ids: Set<UUID>) throws { try replace(items.filter { !ids.contains($0.id) }) }
   func clear(includingPasteboard: Bool) throws {

@@ -81,7 +81,7 @@ func checkHotEdge() {
   // Four distinct sections expose the existing preferences and the new controls.
   let sidebar = settings.window.contentView!.subviews.compactMap { $0 as? NSVisualEffectView }.first!
   let table = (sidebar.subviews.first as! NSScrollView).documentView as! NSTableView
-  precondition(table.numberOfRows == 4 && settings.limit.window === settings.window)
+  precondition(table.numberOfRows == 5 && settings.limit.window === settings.window)
   settings.selectSection(.exclusions)
   precondition(settings.excluded.window === settings.window && settings.recorder.window == nil)
   settings.selectSection(.edge)
@@ -205,6 +205,7 @@ if CommandLine.arguments.contains("--seed") {
   precondition(Shortcut().mods == UInt32(optionKey) && defaults.object(forKey: "keyMods") == nil)
   checkInputFilter()
   try checkDrag()
+  try checkRecognition(in: root.appendingPathComponent("recognition"))
   defaults.synchronize()
 } else {
   precondition(Preferences.limit == 20 && defaults.bool(forKey: "pinPanel"))

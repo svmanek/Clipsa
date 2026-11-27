@@ -32,6 +32,31 @@ final class Flipped: NSView {
   override var acceptsFirstResponder: Bool { true }
 }
 
+/// Tints the live, blurred backdrop without intercepting card or footer clicks.
+private final class ShelfTint: NSView {
+  let footerHeight: CGFloat
+  init(footerHeight: CGFloat) { self.footerHeight = footerHeight; super.init(frame: .zero) }
+  required init?(coder: NSCoder) { fatalError() }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
+  }
+  override func draw(_ dirtyRect: NSRect) {
+    let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    let listTint = NSColor(white: dark ? 0.48 : 1, alpha: dark ? 0.12 : 0.32)
+    let barTint = NSColor(white: dark ? 0 : 0.12, alpha: dark ? 0.32 : 0.16)
+    let edge = min(footerHeight, bounds.height)
+    barTint.setFill()
+    NSRect(x: 0, y: 0, width: bounds.width, height: edge).fill()
+    let blend = min(16, max(0, bounds.height - edge))
+    NSGradient(starting: barTint, ending: listTint)?.draw(
+      in: NSRect(x: 0, y: edge, width: bounds.width, height: blend), angle: 90)
+    listTint.setFill()
+    NSRect(x: 0, y: edge + blend, width: bounds.width, height: max(0, bounds.height - edge - blend)).fill()
+  }
+}
+
 private extension Clip.Kind {
   var title: String { self == .text ? "Текст" : "Изображение" }
   var badgeTint: NSColor { self == .text ? .systemIndigo : .systemTeal }
@@ -78,9 +103,9 @@ final class Card: NSView, NSDraggingSource {
     let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     let rect = bounds.insetBy(dx: 1, dy: 1)
     let path = NSBezierPath(roundedRect: rect, xRadius: 11, yRadius: 11)
-    NSColor(white: dark ? 0.19 : 0.946, alpha: 1).setFill()
+    NSColor(white: dark ? 0.16 : 1, alpha: dark ? 0.78 : 0.70).setFill()
     path.fill()
-    (rank == nil ? NSColor(white: dark ? 0.28 : 0.88, alpha: 1) : NSColor.systemBlue).setStroke()
+    (rank == nil ? NSColor(white: dark ? 1 : 0, alpha: dark ? 0.18 : 0.09) : NSColor.systemBlue).setStroke()
     path.lineWidth = 2
     path.stroke()
     let badge = NSRect(x: 6, y: 4, width: 23, height: 18)
@@ -201,6 +226,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   private var target: FocusTarget?
   var preferences: () -> Void = {}
   var permission: () -> Void = {}
+  var recognitionSettings: () -> Void = {}
+  private var recognitionTask: Task<Void, Never>?
   var mode: SendMode {
     SendMode(rawValue: Preferences.defaults.string(forKey: "mode") ?? "") ?? .sequence
   }
@@ -218,13 +245,17 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     window.delegate = self
     let effect = NSVisualEffectView()
-    effect.material = .hudWindow
+    effect.material = .sidebar
     effect.state = .active
     effect.blendingMode = .behindWindow
     effect.wantsLayer = true
     effect.layer?.cornerRadius = 19
     effect.layer?.masksToBounds = true
     window.contentView = effect
+    let tint = ShelfTint(footerHeight: footerHeight)
+    tint.frame = effect.bounds
+    tint.autoresizingMask = [.width, .height]
+    effect.addSubview(tint)
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.scrollerStyle = .overlay
@@ -643,6 +674,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   }
   @objc private func menuAction(_ sender: NSButton) {
     let menu = NSMenu()
+    menu.autoenablesItems = false
     for (title, raw) in [("Вставлять по очереди", "sequence"), ("Вставлять пакетом", "batch")] {
       let item = NSMenuItem(title: title, action: #selector(setMode(_:)), keyEquivalent: "")
       item.representedObject = raw
@@ -654,9 +686,58 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     let c = menu.addItem(
       withTitle: "Скопировать выбранное", action: #selector(copyOnly), keyEquivalent: "")
     c.target = self
+    c.isEnabled = !selected.isEmpty
+    menu.addItem(.separator())
+    let canRead = recognitionTask == nil && selected.count == 1 && ordered.first?.kind == .image
+    for (title, action) in [("Распознать текст", #selector(readOnMac)),
+                            ("Распознать через OpenAI…", #selector(readInCloud))] {
+      let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+      item.image = NSImage(systemSymbolName: action == #selector(readOnMac) ? "text.viewfinder" : "cloud",
+                           accessibilityDescription: nil)
+      item.target = self
+      item.isEnabled = canRead
+      item.toolTip = action == #selector(readOnMac) ? "Прочитать один снимок на Mac" : "Отправить один выбранный снимок в OpenAI"
+    }
+    if recognitionTask != nil {
+      menu.addItem(withTitle: "Отменить распознавание", action: #selector(cancelRecognition), keyEquivalent: "").target = self
+    }
     trackingMenu = true
     defer { trackingMenu = false }
     menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+  }
+  @objc private func readOnMac() { recognize(.local) }
+  @objc private func readInCloud() { recognize(.openAI) }
+  @objc private func cancelRecognition() { recognitionTask?.cancel() }
+  func recognize(_ engine: Recognition) {
+    guard recognitionTask == nil, selected.count == 1, let clip = ordered.first, clip.kind == .image else { return }
+    let source = history.url(clip)
+    say(engine == .local ? "Распознаю текст на Mac…" : "Распознаю текст через OpenAI…")
+    recognitionTask = Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { self.recognitionTask = nil }
+      do {
+        let text = try await engine.text(at: source)
+        try Task.checkCancellation()
+        let focusResult = self.window.isVisible && self.selected == [clip.id]
+        guard let result = try self.history.addRecognition(text, from: clip.id) else {
+          self.say("Исходная карточка удалена.")
+          return
+        }
+        if focusResult, self.visible.contains(where: { $0.id == result.id }) {
+          self.select(result.id, flags: [])
+          if let card = self.cards.first(where: { $0.clip.id == result.id }) {
+            self.canvas.scrollToVisible(card.frame)
+          }
+        }
+        self.say("Текст добавлен в историю.")
+      } catch {
+        if Task.isCancelled { self.say("Распознавание отменено.") }
+        else if case RecognitionError.missingKey = error, self.window.isVisible {
+          self.dismiss()
+          self.recognitionSettings()
+        } else { self.say(error.localizedDescription) }
+      }
+    }
   }
   @objc private func setMode(_ sender: NSMenuItem) {
     Preferences.defaults.set(sender.representedObject, forKey: "mode")

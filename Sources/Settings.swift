@@ -96,7 +96,7 @@ final class Recorder: NSButton {
 }
 
 enum SettingsSection: Int, CaseIterable {
-  case general, edge, shortcuts, exclusions
+  case general, edge, shortcuts, exclusions, recognition
 
   var title: String {
     switch self {
@@ -104,6 +104,7 @@ enum SettingsSection: Int, CaseIterable {
     case .edge: return "Горячий край"
     case .shortcuts: return "Сочетания клавиш"
     case .exclusions: return "Исключения"
+    case .recognition: return "Распознавание"
     }
   }
   var symbol: String {
@@ -112,6 +113,7 @@ enum SettingsSection: Int, CaseIterable {
     case .edge: return "sidebar.right"
     case .shortcuts: return "keyboard"
     case .exclusions: return "eye.slash"
+    case .recognition: return "text.viewfinder"
     }
   }
 }
@@ -124,6 +126,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
   let recorder = Recorder(), limit = NSTextField(), excluded = NSTextField(), ignoredTypes = NSTextField()
   let login = NSButton(checkboxWithTitle: "Запускать при входе в macOS", target: nil, action: nil)
   let note = NSTextField(wrappingLabelWithString: "")
+  private let apiKey = NSSecureTextField()
   let edgeSwitch = NSSwitch(), edgeDelay = NSPopUpButton()
   var edgeChanged: () -> Void = {}
   private let sidebar = NSTableView(), page = NSView()
@@ -225,6 +228,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
   }
   func tableViewSelectionDidChange(_ notification: Notification) {
     recorder.endRecording()
+    apiKey.stringValue = ""
     window.makeFirstResponder(sidebar)
     renderPage()
   }
@@ -271,6 +275,16 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
       add(recorder, 224, 216, 221, 30)
       label("Нажмите на сочетание, чтобы записать новое. Esc отменяет запись.", 171, secondary: true)
       add(button("Сочетание для снимка области…", #selector(screenshotSettings)), 19, 108, 258, 32)
+    case .recognition:
+      label("Apple Vision · на этом Mac", 225)
+      label("В меню «…» выбранного изображения нажмите «Распознать текст». Результат появится отдельной текстовой карточкой.", 184, secondary: true)
+      label("OpenAI · GPT-6.1 Terra", 148)
+      label("Команда «Распознать через OpenAI…» отправляет выбранный снимок в OpenAI. Запрос оплачивается по тарифу API.", 109, secondary: true)
+      apiKey.placeholderString = "Новый API-ключ"
+      apiKey.setAccessibilityLabel("API-ключ OpenAI")
+      add(apiKey, 24, 76, 418, 26)
+      add(button("Сохранить ключ", #selector(saveKey)), 20, 40, 144, 30)
+      add(button("Удалить ключ", #selector(removeKey)), 168, 40, 126, 30)
     case .exclusions:
       label("Исключённые приложения", 227)
       add(excluded, 24, 192, 418, 26)
@@ -280,7 +294,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
       label("Скрытые и временные данные исключаются автоматически.", 46, secondary: true)
     }
     let hasSave = section == .general || section == .exclusions
-    add(note, 24, 8, hasSave ? 293 : 418, section == .exclusions ? 36 : 62)
+    add(note, 24, 8, hasSave ? 293 : 418, section == .recognition ? 26 : (section == .exclusions ? 36 : 62))
     if hasSave { add(button("Сохранить", #selector(saveSettings)), 326, 10, 120, 32) }
     window.recalculateKeyViewLoop()
   }
@@ -317,7 +331,21 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
     recorder.beginRecording()
   }
   func windowDidResignKey(_ notification: Notification) { recorder.endRecording() }
-  func windowWillClose(_ notification: Notification) { recorder.endRecording() }
+  func windowWillClose(_ notification: Notification) { recorder.endRecording(); apiKey.stringValue = "" }
+  @objc private func saveKey() {
+    do {
+      try RecognitionKey.save(apiKey.stringValue)
+      apiKey.stringValue = ""
+      note.stringValue = "Ключ сохранён в Связке ключей macOS."
+    } catch { note.stringValue = error.localizedDescription }
+  }
+  @objc private func removeKey() {
+    do {
+      try RecognitionKey.remove()
+      apiKey.stringValue = ""
+      note.stringValue = "Ключ удалён."
+    } catch { note.stringValue = error.localizedDescription }
+  }
   private func recorded(_ e: NSEvent) {
     if e.keyCode == 53 {
       recorder.endRecording()

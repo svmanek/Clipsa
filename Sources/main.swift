@@ -29,6 +29,10 @@ final class App: NSObject, NSApplicationDelegate {
     shelf = Shelf(history, transfer)
     settings = Settings(shortcut, history)
     shelf.preferences = { [weak self] in self?.settings.show() }
+    shelf.recognitionSettings = { [weak self] in
+      self?.settings.selectSection(.recognition)
+      self?.settings.show()
+    }
     shelf.permission = { [weak self] in self?.access() }
     history.changed = { [weak self] in
       if self?.shelf.window.isVisible == true { self?.shelf.rebuild() }
@@ -36,8 +40,25 @@ final class App: NSObject, NSApplicationDelegate {
     transfer.status = { [weak self] t in self?.report(t) }
     history.failed = { [weak self] t in self?.report(t) }
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    statusItem.button?.image = NSImage(
-      systemSymbolName: "square.stack.3d.up", accessibilityDescription: "Clipsa")
+    // Keep the original status item's identity and the user's saved menu-bar position.
+    let icon = NSImage(size: NSSize(width: 19, height: 19), flipped: false) { _ in
+      NSColor.black.setStroke()
+      let board = NSBezierPath(roundedRect: NSRect(x: 3.2, y: 1.6, width: 12.6, height: 14.5), xRadius: 2.5, yRadius: 2.5)
+      board.lineWidth = 1.6
+      board.stroke()
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: NSRect(x: 6.1, y: 14.5, width: 6.8, height: 3.6), xRadius: 1.5, yRadius: 1.5).fill()
+      let c = NSBezierPath()
+      c.appendArc(withCenter: NSPoint(x: 9.7, y: 8.6), radius: 3.1, startAngle: 42, endAngle: 318)
+      c.lineWidth = 1.8
+      c.lineCapStyle = .round
+      c.stroke()
+      return true
+    }
+    icon.isTemplate = true
+    icon.accessibilityDescription = "Clipsa"
+    statusItem.button?.image = icon
+    statusItem.button?.setAccessibilityLabel("Clipsa")
     statusItem.button?.target = self
     statusItem.button?.action = #selector(statusClick)
     statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
