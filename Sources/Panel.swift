@@ -2,8 +2,23 @@ import AppKit
 
 final class ShelfWindow: NSPanel {
   var handle: ((NSEvent) -> Bool)?
+  var secondaryClick: (() -> Void)?
+  private var secondaryClickStarted = false
   override var canBecomeKey: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if let secondaryClick {
+      if event.type == .rightMouseDown {
+        secondaryClickStarted = true
+        return
+      }
+      if event.type == .rightMouseUp {
+        let inside = contentView?.frame.contains(event.locationInWindow) == true
+        let shouldPaste = secondaryClickStarted && inside
+        secondaryClickStarted = false
+        if shouldPaste { secondaryClick() }
+        return
+      }
+    }
     if event.type == .keyDown || event.type == .keyUp, handle?(event) == true { return }
     super.sendEvent(event)
   }
@@ -98,18 +113,13 @@ final class Card: NSView, NSDraggingSource {
     guard let shelf else { return }
     window?.makeFirstResponder(shelf.canvas)
     let flags = event.modifierFlags.intersection([.command, .shift])
-    if event.clickCount == 2 && flags.isEmpty {
-      shelf.select(clip.id, flags: [])
-      shelf.performPaste()
-      return
-    }
-    // A Command-click removes on release, so dragging a selected card keeps the group intact.
-    let deferRemoval = flags == .command && shelf.selected.contains(clip.id)
-    if !deferRemoval { shelf.select(clip.id, flags: flags, additiveClick: true) }
+    // Wait for mouse-up before removing an item. A drag keeps the selection intact.
+    let deferRemoval = !flags.contains(.shift) && shelf.selected.contains(clip.id)
+    if !deferRemoval { shelf.select(clip.id, flags: flags, mouseClick: true) }
     let start = event.locationInWindow
     while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
       if next.type == .leftMouseUp {
-        if deferRemoval { shelf.select(clip.id, flags: flags, additiveClick: true) }
+        if deferRemoval { shelf.select(clip.id, flags: flags, mouseClick: true) }
         return
       }
       if hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y) >= 4 {
@@ -119,7 +129,7 @@ final class Card: NSView, NSDraggingSource {
     }
   }
   override func accessibilityPerformPress() -> Bool {
-    shelf?.select(clip.id, flags: [], additiveClick: true)
+    shelf?.select(clip.id, flags: [], mouseClick: true)
     return true
   }
   func draggingSession(
@@ -146,7 +156,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   private var pinButton: NSButton!
   private var pinned: Bool { Preferences.defaults.bool(forKey: "pinPanel") }
   private var cards = [Card](), visible = [Clip](), icons = [String: NSImage]()
-  private(set) var selected = Set<UUID>()
+  private(set) var selected = [UUID]()
   private var anchor: UUID?, cursor: UUID?, pendingEnter = false
   private let history: History, transfer: Transfer
   private var target: FocusTarget?
@@ -218,7 +228,9 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     _ = button("gearshape", "Настройки", #selector(openSettings), 232, 30)
     let close = button("xmark.circle", "Закрыть панель (Esc)", #selector(dismiss), 238, 28)
     close.frame.origin.y = 51
+    pasteButton.toolTip = "Вставить выбранное (Return или правый клик в панели)"
     window.handle = { [weak self] in self?.key($0) ?? false }
+    window.secondaryClick = { [weak self] in self?.performPaste() }
   }
   func show(target: FocusTarget?) {
     if window.isVisible {
@@ -306,7 +318,8 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     visible = history.items.reversed().filter {
       q.isEmpty || ($0.text?.localizedCaseInsensitiveContains(q) ?? false)
     }
-    selected.formIntersection(visible.map(\.id))
+    let visibleIDs = Set(visible.map(\.id))
+    selected.removeAll { !visibleIDs.contains($0) }
     cards.forEach { $0.removeFromSuperview() }
     cards.removeAll(keepingCapacity: true)
     let inset: CGFloat = 9
@@ -336,13 +349,17 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       height: max(scroll.contentSize.height, contentHeight))
     update()
   }
-  var ordered: [Clip] { history.items.filter { selected.contains($0.id) } }
+  var ordered: [Clip] {
+    let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+    return selected.compactMap { byID[$0] }
+  }
   private func update() {
     let ranks = Dictionary(
-      uniqueKeysWithValues: ordered.enumerated().map { ($0.element.id, $0.offset + 1) })
+      uniqueKeysWithValues: selected.enumerated().map { ($0.element, $0.offset + 1) })
     for card in cards {
       card.rank = ranks[card.clip.id]
       card.setAccessibilitySelected(card.rank != nil)
+      card.setAccessibilityValue(card.rank.map { String($0) } ?? "")
     }
     pasteButton.isEnabled = !selected.isEmpty
     let text =
@@ -358,19 +375,26 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     notice.stringValue = s
     notice.toolTip = s
   }
-  func select(_ id: UUID, flags: NSEvent.ModifierFlags, additiveClick: Bool = false) {
+  private func appendUnselected(_ ids: [UUID]) {
+    let existing = Set(selected)
+    selected.append(contentsOf: ids.filter { !existing.contains($0) })
+  }
+  func select(_ id: UUID, flags: NSEvent.ModifierFlags, mouseClick: Bool = false) {
     if flags.contains(.shift), let anchor, let a = visible.firstIndex(where: { $0.id == anchor }),
       let b = visible.firstIndex(where: { $0.id == id })
     {
-      let range = Set(visible[min(a, b)...max(a, b)].map(\.id))
-      if flags.contains(.command) { selected.formUnion(range) } else { selected = range }
+      var range = visible[min(a, b)...max(a, b)].map(\.id)
+      if a > b { range.reverse() }
+      if flags.contains(.command) { appendUnselected(range) } else { selected = range }
     } else {
-      if flags.contains(.command) {
-        if selected.remove(id) == nil {
-          if additiveClick { selected = [id] } else { selected.insert(id) }
+      if mouseClick || flags.contains(.command) {
+        if let i = selected.firstIndex(of: id) {
+          selected.remove(at: i)
+        } else if mouseClick && flags.contains(.command) {
+          selected = [id]
+        } else {
+          selected.append(id)
         }
-      } else if additiveClick {
-        selected.insert(id)
       } else {
         selected = [id]
       }
@@ -413,7 +437,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
       return false
     }
     if e.modifierFlags.contains(.command), e.keyCode == 0 {
-      selected = Set(visible.map(\.id))
+      appendUnselected(visible.map(\.id))
       update()
       return true
     }
@@ -459,7 +483,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
   }
   @objc func deleteSelected() {
     guard !selected.isEmpty else { return }
-    do { try history.remove(selected) } catch { say(error.localizedDescription) }
+    do { try history.remove(Set(selected)) } catch { say(error.localizedDescription) }
   }
   @objc func openSettings() {
     dismiss()
