@@ -575,7 +575,7 @@ final class Shelf: NSObject, NSSearchFieldDelegate, NSWindowDelegate {
     let entries = ordered
     guard !entries.isEmpty else { return }
     guard AXIsProcessTrusted() else {
-      say("Нужен доступ к вставке. Откройте «…» → «Разрешить вставку».")
+      permission()
       return
     }
     guard let target else {

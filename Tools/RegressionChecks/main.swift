@@ -162,6 +162,8 @@ func checkDrag() throws {
     shelf.window.postEvent(event(.leftMouseUp), atStart: true)
     card.mouseDown(with: event(.leftMouseDown))
   }
+  var accessRequests = 0
+  shelf.permission = { accessRequests += 1 }
   shelf.select(first, flags: [])
   let single = try transfer.representations(shelf.clipsForDrag(fourth, flags: []))
   precondition(single.map { $0.string(forType: .string) } == [clips[3].text])
@@ -177,6 +179,7 @@ func checkDrag() throws {
   click(second)
   click(second, count: 2)
   precondition(shelf.ordered.map(\.id) == [second])
+  precondition(accessRequests == (AXIsProcessTrusted() ? 0 : 1))
   // A mouse event with a double-click count on a different tile is still an ordinary click.
   click(first)
   click(fourth, count: 2)

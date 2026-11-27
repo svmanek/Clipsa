@@ -13,6 +13,7 @@ final class App: NSObject, NSApplicationDelegate {
     self.shelf.show(target: FocusTarget(), on: screen)
   }
   var lastStatus = "Готово"
+  private var didRequestAccessibility = false
   func applicationDidFinishLaunching(_ notification: Notification) {
     let fm = FileManager.default
     let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -117,11 +118,19 @@ final class App: NSObject, NSApplicationDelegate {
   }
   @objc func prefs() { settings.show() }
   @objc func access() {
-    shelf.dismiss()
     guard !AXIsProcessTrusted() else { report("Доступ к вставке разрешён."); return }
-    let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-    if !AXIsProcessTrustedWithOptions(opts) {
-      report("Разрешите Clipsa в Универсальном доступе, затем снова откройте историю.")
+    shelf.dismiss()
+    if !didRequestAccessibility {
+      didRequestAccessibility = true
+      let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+      if AXIsProcessTrustedWithOptions(options) { report("Доступ к вставке разрешён."); return }
+    }
+    // macOS may suppress a previously dismissed prompt. Open the pane on every explicit attempt.
+    let pane = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+    if NSWorkspace.shared.open(pane) {
+      report("Включите Clipsa в Универсальном доступе и повторите вставку в нужном поле.")
+    } else {
+      report("Откройте Системные настройки → Конфиденциальность и безопасность → Универсальный доступ.")
     }
   }
   @objc func quit() { NSApp.terminate(nil) }
